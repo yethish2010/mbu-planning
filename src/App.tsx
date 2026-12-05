@@ -4642,7 +4642,7 @@ function Header({ title }: { title: string }) {
     try {
       const items = await fetchNotifications();
       if (open && items.length > 0) {
-        await markNotificationsAsRead(items);
+        await markNotificationsAsRead(items.slice(0, 8));
       }
     } finally {
       setIsRefreshingNotifications(false);
