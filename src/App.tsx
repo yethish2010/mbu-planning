@@ -7820,6 +7820,9 @@ function GenericCRUD({
     const exportSource = enableServerPagination
       ? await (async () => {
           const params = new URLSearchParams({
+            paginate: '1',
+            page: '1',
+            pageSize: '200',
             sortKey: serverSortKey || fields.find(field => !field.formOnly)?.key || 'id',
             sortDir: 'asc',
             searchFields: (serverSearchFields?.length ? serverSearchFields : fields.filter(field => !field.formOnly).map(field => field.key)).join(','),
@@ -7828,8 +7831,23 @@ function GenericCRUD({
             if (value) params.set(key, value);
           });
           if (searchTerm.trim()) params.set('q', searchTerm.trim());
-          const json = await apiJson(`${apiPath}?${params.toString()}`);
-          return Array.isArray(json) ? json : [];
+          const exportItems: any[] = [];
+          let page = 1;
+          let total = 0;
+
+          do {
+            params.set('page', page.toString());
+            const json = await apiJson(`${apiPath}?${params.toString()}`);
+            if (Array.isArray(json)) return json;
+
+            const items = Array.isArray(json?.items) ? json.items : [];
+            exportItems.push(...items);
+            total = Number(json?.total || 0);
+            if (!items.length) break;
+            page += 1;
+          } while (exportItems.length < total);
+
+          return exportItems;
         })()
       : filteredData;
     const exportData = exportBuilder
