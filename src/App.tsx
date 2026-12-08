@@ -11003,10 +11003,19 @@ function RoomManagement() {
           roomsInBuilding.filter(room => room?.status === 'Maintenance').length],
       ];
 
+      const sheetCategoryEntries = Array.from(roomsInBuilding.reduce((groups, room) => {
+        const roomType = getEffectiveBaseRoomTypeDisplay(room) || 'Unspecified';
+        const category = getDigitalTwinCategorySummaryLabel(roomType) === 'Labs' ? 'Labs' : roomType;
+        const existing = groups.get(category) || [];
+        existing.push(room);
+        groups.set(category, existing);
+        return groups;
+      }, new Map<string, any[]>()).entries()).sort(([left], [right]) => left.localeCompare(right));
+
       await exportStyledWorkbook(`${selectedBuilding.name}_Room_Inventory.xlsx`, [
         { name: 'Summary', rows: summaryRows, headerRowCount: 1 },
         { name: 'All Rooms', rows: [detailHeaders, ...detailRows], headerRowCount: 1 },
-        ...categoryEntries.map(([category, categoryRooms]) => ({
+        ...sheetCategoryEntries.map(([category, categoryRooms]) => ({
           name: category,
           rows: [detailHeaders, ...categoryRooms.map(room => detailRows[roomsInBuilding.indexOf(room)])],
           headerRowCount: 1,
