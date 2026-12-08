@@ -1566,6 +1566,24 @@ const normalizeBooleanLikeValue = (value: unknown, defaultValue = true) => {
 
 const isRoomBookable = (room: any) => normalizeBooleanLikeValue(room?.is_bookable, true);
 
+// These records describe circulation or a container that holds child rooms.  They
+// remain in the inventory, but must not inflate the building's physical-room count.
+const ROOM_COUNT_EXCLUDED_ACCESS_TYPES = new Set([
+  'Entrance',
+  'Main Entrance',
+  'Exit',
+  'Emergency Exit',
+  'Corridor',
+  'Staircase',
+]);
+
+const isIncludedInPhysicalRoomCount = (room: any) => {
+  const layout = normalizeRoomLayoutValue(room?.room_layout);
+  if (HIERARCHY_PARENT_ROOM_LAYOUTS.includes(layout)) return false;
+  const roomType = getEffectiveBaseRoomTypeDisplay(room);
+  return !ROOM_COUNT_EXCLUDED_ACCESS_TYPES.has(roomType);
+};
+
 const isNonCapacityRoomType = (roomType: unknown) =>
   NON_CAPACITY_ROOM_TYPES.has(normalizeRoomTypeValue(roomType));
 
@@ -10985,6 +11003,15 @@ function RoomManagement() {
         return groups;
       }, new Map<string, any[]>()).entries()).sort(([left], [right]) => left.localeCompare(right));
 
+      const parentContainerRooms = roomsInBuilding.filter(room =>
+        HIERARCHY_PARENT_ROOM_LAYOUTS.includes(normalizeRoomLayoutValue(room?.room_layout))
+      );
+      const accessRooms = roomsInBuilding.filter(room =>
+        !HIERARCHY_PARENT_ROOM_LAYOUTS.includes(normalizeRoomLayoutValue(room?.room_layout))
+        && ROOM_COUNT_EXCLUDED_ACCESS_TYPES.has(getEffectiveBaseRoomTypeDisplay(room))
+      );
+      const countedPhysicalRooms = roomsInBuilding.filter(isIncludedInPhysicalRoomCount);
+
       const summaryRows = [
         ['Building', 'Room Category', 'Quantity', 'Bookable', 'Non-Bookable', 'Available', 'Maintenance'],
         ...categoryEntries.map(([category, categoryRooms]) => [
@@ -11001,6 +11028,13 @@ function RoomManagement() {
           roomsInBuilding.filter(room => !isRoomBookable(room)).length,
           roomsInBuilding.filter(room => (room?.status || 'Available') === 'Available').length,
           roomsInBuilding.filter(room => room?.status === 'Maintenance').length],
+        [selectedBuilding.name, 'Excluded Parent Containers', parentContainerRooms.length, '-', '-', '-', '-'],
+        [selectedBuilding.name, 'Excluded Access & Circulation', accessRooms.length, '-', '-', '-', '-'],
+        [selectedBuilding.name, 'Counted Physical Rooms / Spaces', countedPhysicalRooms.length,
+          countedPhysicalRooms.filter(isRoomBookable).length,
+          countedPhysicalRooms.filter(room => !isRoomBookable(room)).length,
+          countedPhysicalRooms.filter(room => (room?.status || 'Available') === 'Available').length,
+          countedPhysicalRooms.filter(room => room?.status === 'Maintenance').length],
       ];
 
       const sheetCategoryEntries = Array.from(roomsInBuilding.reduce((groups, room) => {
