@@ -11011,26 +11011,44 @@ function RoomManagement() {
         && ROOM_COUNT_EXCLUDED_ACCESS_TYPES.has(getEffectiveBaseRoomTypeDisplay(room))
       );
       const countedPhysicalRooms = roomsInBuilding.filter(isIncludedInPhysicalRoomCount);
+      const getCategorySummaryDetail = (category: string, categoryRooms: any[]) => {
+        if (category !== 'Restroom') return '-';
+
+        const genderOrder = ['Male', 'Female', 'Unisex', 'Unspecified'];
+        const counts = categoryRooms.reduce((result, room) => {
+          const restroomFor = normalizeRestroomTypeValue(room?.restroom_type);
+          const gender = ['Male', 'Female', 'Unisex'].includes(restroomFor) ? restroomFor : 'Unspecified';
+          result[gender] = (result[gender] || 0) + 1;
+          return result;
+        }, {} as Record<string, number>);
+        return genderOrder
+          .filter(gender => counts[gender])
+          .map(gender => `${counts[gender]} ${gender}`)
+          .join(' + ') || '-';
+      };
 
       const summaryRows = [
-        ['Building', 'Room Category', 'Quantity', 'Bookable', 'Non-Bookable', 'Available', 'Maintenance'],
+        ['Building', 'Room Category', 'Quantity', 'Details', 'Bookable', 'Non-Bookable', 'Available', 'Maintenance'],
         ...categoryEntries.map(([category, categoryRooms]) => [
           selectedBuilding.name,
           category,
           categoryRooms.length,
+          getCategorySummaryDetail(category, categoryRooms),
           categoryRooms.filter(isRoomBookable).length,
           categoryRooms.filter(room => !isRoomBookable(room)).length,
           categoryRooms.filter(room => (room?.status || 'Available') === 'Available').length,
           categoryRooms.filter(room => room?.status === 'Maintenance').length,
         ]),
         [selectedBuilding.name, 'Total Registered Rooms', roomsInBuilding.length,
+          '-',
           roomsInBuilding.filter(isRoomBookable).length,
           roomsInBuilding.filter(room => !isRoomBookable(room)).length,
           roomsInBuilding.filter(room => (room?.status || 'Available') === 'Available').length,
           roomsInBuilding.filter(room => room?.status === 'Maintenance').length],
-        [selectedBuilding.name, 'Excluded Parent Containers', parentContainerRooms.length, '-', '-', '-', '-'],
-        [selectedBuilding.name, 'Excluded Access & Circulation', accessRooms.length, '-', '-', '-', '-'],
+        [selectedBuilding.name, 'Excluded Parent Containers', parentContainerRooms.length, '-', '-', '-', '-', '-'],
+        [selectedBuilding.name, 'Excluded Access & Circulation', accessRooms.length, '-', '-', '-', '-', '-'],
         [selectedBuilding.name, 'Counted Physical Rooms / Spaces', countedPhysicalRooms.length,
+          '-',
           countedPhysicalRooms.filter(isRoomBookable).length,
           countedPhysicalRooms.filter(room => !isRoomBookable(room)).length,
           countedPhysicalRooms.filter(room => (room?.status || 'Available') === 'Available').length,
