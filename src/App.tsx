@@ -9700,6 +9700,13 @@ const getGeneratedFloorId = (prefix: string, floorNumber: number) => {
   return `${cleanPrefix}-F${floorNumber}`;
 };
 
+const getFloorImportPrefix = (floor: any, blocks: any[], buildings: any[]) => {
+  const block = blocks.find(item => idsMatch(item.id, floor?.block_id));
+  const building = buildings.find(item => idsMatch(item.id, block?.building_id));
+  if (block && building && !isImplicitBuildingBlock(block, building)) return block.block_id || '';
+  return building?.building_id || floor?.floor_id?.toString().replace(/-(?:B\d+|G|F\d+)$/i, '') || '';
+};
+
 const getFloorDisplayLabel = (floor: any, blocks: any[], buildings: any[]) => {
   const block = blocks.find(b => idsMatch(b.id, floor.block_id));
   const building = buildings.find(b => idsMatch(b.id, block?.building_id));
@@ -9771,17 +9778,19 @@ function FloorManagement() {
     !!building && !isBlockBasedBuilding(building);
   const getFloorSequenceDescription = (description: unknown, floorNumber: number) => {
     const baseDescription = description?.toString().trim();
-    return baseDescription ? `${getFloorName(floorNumber)} - ${baseDescription}` : getFloorName(floorNumber);
+    const floorName = getFloorName(floorNumber);
+    if (!baseDescription || baseDescription === floorName || baseDescription.startsWith(`${floorName} - `)) return baseDescription || floorName;
+    return `${floorName} - ${baseDescription}`;
   };
 
   const fields = [
-    { key: 'floor_id', label: 'Floor ID', show: (_formData: any, editingItem: any) => !!editingItem },
+    { key: 'floor_id', label: 'Floor ID', formOnly: true, show: (_formData: any, editingItem: any) => !!editingItem },
     {
       key: 'floor_id_prefix',
       label: 'Floor ID Prefix',
-      formOnly: true,
       required: false,
       show: (_formData: any, editingItem: any) => !editingItem,
+      render: (item: any) => getFloorImportPrefix(item, blocks, buildings),
     },
     {
       key: 'building_id',
@@ -9826,15 +9835,15 @@ function FloorManagement() {
       key: 'floor_count',
       label: 'Number of Floors',
       type: 'number',
-      formOnly: true,
       show: (_formData: any, editingItem: any) => !editingItem,
+      render: () => 1,
     },
     {
       key: 'first_floor_number',
       label: 'First Floor Number',
       type: 'number',
-      formOnly: true,
       show: (_formData: any, editingItem: any) => !editingItem,
+      render: (item: any) => item.floor_number,
     },
     { key: 'description', label: 'Description', fullWidth: true, required: false },
   ];
@@ -9948,7 +9957,9 @@ function FloorManagement() {
     const currentBuildings = Array.isArray(freshBuildingData) ? freshBuildingData : buildings;
     const currentBlocks = Array.isArray(freshBlockData) ? freshBlockData : blocks;
     const isCurrentBlockBasedBuilding = (building: any) =>
-      building?.structure_type === 'blocks' || (Number(building?.planned_block_count) || 0) > 0;
+      building?.structure_type === 'blocks' ||
+      (Number(building?.planned_block_count) || 0) > 0 ||
+      currentBlocks.some(block => idsMatch(block?.building_id, building?.id) && !isImplicitBuildingBlock(block, building));
     const isCurrentDirectFloorBuilding = (building: any) =>
       !!building && !isCurrentBlockBasedBuilding(building);
     let importedCount = 0;
