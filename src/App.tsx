@@ -9701,10 +9701,12 @@ const getGeneratedFloorId = (prefix: string, floorNumber: number) => {
 };
 
 const getFloorImportPrefix = (floor: any, blocks: any[], buildings: any[]) => {
+  const floorIdPrefix = floor?.floor_id?.toString().replace(/-(?:B\d+|G|F\d+)$/i, '');
+  if (floorIdPrefix) return floorIdPrefix;
   const block = blocks.find(item => idsMatch(item.id, floor?.block_id));
   const building = buildings.find(item => idsMatch(item.id, block?.building_id));
   if (block && building && !isImplicitBuildingBlock(block, building)) return block.block_id || '';
-  return building?.building_id || floor?.floor_id?.toString().replace(/-(?:B\d+|G|F\d+)$/i, '') || '';
+  return building?.building_id || '';
 };
 
 const getFloorDisplayLabel = (floor: any, blocks: any[], buildings: any[]) => {
@@ -9784,12 +9786,11 @@ function FloorManagement() {
   };
 
   const fields = [
-    { key: 'floor_id', label: 'Floor ID', formOnly: true, show: (_formData: any, editingItem: any) => !!editingItem },
+    { key: 'floor_id', label: 'Floor ID', formOnly: true, required: false, show: () => false },
     {
       key: 'floor_id_prefix',
       label: 'Floor ID Prefix',
       required: false,
-      show: (_formData: any, editingItem: any) => !editingItem,
       render: (item: any) => getFloorImportPrefix(item, blocks, buildings),
     },
     {
@@ -9830,19 +9831,18 @@ function FloorManagement() {
         return getBlockDisplayLabel(block, building);
       }
     },
-    { key: 'floor_number', label: 'Floor Number', type: 'number', formOnly: true, show: (_formData: any, editingItem: any) => !!editingItem },
+    { key: 'floor_number', label: 'Floor Number', type: 'number', formOnly: true, required: false, show: () => false },
     {
       key: 'floor_count',
       label: 'Number of Floors',
       type: 'number',
-      show: (_formData: any, editingItem: any) => !editingItem,
+      disabled: (_formData: any, editingItem: any) => !!editingItem,
       render: () => 1,
     },
     {
       key: 'first_floor_number',
       label: 'First Floor Number',
       type: 'number',
-      show: (_formData: any, editingItem: any) => !editingItem,
       render: (item: any) => item.floor_number,
     },
     { key: 'description', label: 'Description', fullWidth: true, required: false },
@@ -9863,17 +9863,6 @@ function FloorManagement() {
 
     if (!payload.block_id || payload.block_id === '__direct__') {
       payload.block_id = await ensureDirectBuildingBlock(selectedBuildingId, blocks, buildings);
-    }
-
-    if (editingItem) {
-      if (!payload.floor_id?.toString().trim()) throw new Error('Floor ID is required.');
-      if (!Number.isInteger(Number(payload.floor_number))) throw new Error('Floor number must be a whole number.');
-      payload.floor_number = Number(payload.floor_number);
-      delete payload.floor_id_prefix;
-      delete payload.floor_count;
-      delete payload.first_floor_number;
-      delete payload.building_id;
-      return payload;
     }
 
     const floorCount = Number(data.floor_count);
@@ -9898,6 +9887,10 @@ function FloorManagement() {
       throw new Error('Could not determine a Floor ID prefix.');
     }
 
+    if (editingItem && floorCount !== 1) {
+      throw new Error('Edit updates one floor at a time. Number of Floors must remain 1.');
+    }
+
     payload.floor_id = getGeneratedFloorId(prefix, firstFloorNumber);
     payload.floor_number = firstFloorNumber;
     payload.description = getFloorSequenceDescription(data.description, firstFloorNumber);
@@ -9909,7 +9902,10 @@ function FloorManagement() {
   };
 
   const afterSubmit = async (savedFloor: any, data: any, editingItem: any) => {
-    if (editingItem) return;
+    if (editingItem) {
+      alert('Floor updated successfully.');
+      return;
+    }
     const importCache = createImportUpsertCache();
 
     const floorCount = Number(data.floor_count);
@@ -9947,6 +9943,7 @@ function FloorManagement() {
       ...item,
       building_id: block?.building_id || '',
       block_id: isImplicitBuildingBlock(block, building) ? '__direct__' : item.block_id,
+      floor_id_prefix: getFloorImportPrefix(item, blocks, buildings),
       floor_count: 1,
       first_floor_number: item.floor_number ?? 0,
     };
