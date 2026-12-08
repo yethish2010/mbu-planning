@@ -11048,7 +11048,12 @@ function RoomManagement() {
 
       await exportStyledWorkbook(`${selectedBuilding.name}_Room_Inventory.xlsx`, [
         { name: 'Summary', rows: summaryRows, headerRowCount: 1 },
-        { name: 'All Rooms', rows: [detailHeaders, ...detailRows], headerRowCount: 1 },
+        { name: 'Complete Data', rows: [detailHeaders, ...detailRows], headerRowCount: 1 },
+        {
+          name: 'Rooms Only',
+          rows: [detailHeaders, ...countedPhysicalRooms.map(room => detailRows[roomsInBuilding.indexOf(room)])],
+          headerRowCount: 1,
+        },
         ...sheetCategoryEntries.map(([category, categoryRooms]) => ({
           name: category,
           rows: [detailHeaders, ...categoryRooms.map(room => detailRows[roomsInBuilding.indexOf(room)])],
