@@ -11080,9 +11080,8 @@ function RoomManagement() {
         <button
           type="button"
           onClick={() => void downloadBuildingInventory()}
-          disabled={!roomFilters.building_id}
-          title={roomFilters.building_id ? 'Export all registered room records for the selected building' : 'Select a Building first'}
-          className="flex items-center gap-2 bg-violet-50 text-violet-700 border border-violet-200 px-4 py-2 rounded-lg font-bold hover:bg-violet-100 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          title={roomFilters.building_id ? 'Export all registered room records for the selected building' : 'Select a Building first, then export its inventory'}
+          className="flex items-center gap-2 bg-violet-50 text-violet-700 border border-violet-200 px-4 py-2 rounded-lg font-bold hover:bg-violet-100 transition-all"
         >
           <FileSpreadsheet size={18} />
           Building Inventory
