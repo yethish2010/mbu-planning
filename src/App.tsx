@@ -9830,7 +9830,7 @@ function FloorManagement() {
         return getBlockDisplayLabel(block, building);
       }
     },
-    { key: 'floor_number', label: 'Floor Number', type: 'number', show: (_formData: any, editingItem: any) => !!editingItem },
+    { key: 'floor_number', label: 'Floor Number', type: 'number', formOnly: true, show: (_formData: any, editingItem: any) => !!editingItem },
     {
       key: 'floor_count',
       label: 'Number of Floors',
@@ -9953,6 +9953,9 @@ function FloorManagement() {
   };
 
   const handleImport = async (data: any[]) => {
+    // Import must resolve against the current hierarchy, not a lookup cached
+    // while the screen was open. Blocks can be added in another management tab.
+    invalidateSharedLookupCache(['/api/buildings', '/api/blocks']);
     const [freshBuildingData, freshBlockData] = await fetchSharedLookupJsons(['/api/buildings', '/api/blocks']);
     const currentBuildings = Array.isArray(freshBuildingData) ? freshBuildingData : buildings;
     const currentBlocks = Array.isArray(freshBlockData) ? freshBlockData : blocks;
@@ -10008,6 +10011,7 @@ function FloorManagement() {
         entries.push({
           payload: {
             floor_id: floorCount === 1 && floorId ? floorId : getGeneratedFloorId(prefix, floorNumber),
+            building_id: building.id,
             block_id: blockId,
             floor_number: floorNumber,
             description: getFloorSequenceDescription(row['Description'], floorNumber),
@@ -10021,7 +10025,15 @@ function FloorManagement() {
     importedCount = results.filter(result => result?.ok).length;
 
     if (importedCount === 0) {
-      throw new Error(`No floors were imported. For block buildings, provide a valid block. For no-block buildings, use "Direct floors". Skipped ${skippedRows.join(', ') || 'all rows'}.`);
+      const serverErrors = results
+        .filter(result => !result?.ok && result?.error)
+        .map(result => result.error)
+        .filter((error, index, all) => all.indexOf(error) === index)
+        .slice(0, 3);
+      const details = serverErrors.length > 0
+        ? ` Server validation: ${serverErrors.join(' ')}`
+        : ' For block buildings, ensure Building and Block / Direct Floors exactly match Block Management; for no-block buildings, use "Direct floors".';
+      throw new Error(`No floors were imported. Skipped ${skippedRows.join(', ') || 'all rows'}.${details}`);
     }
   };
 
