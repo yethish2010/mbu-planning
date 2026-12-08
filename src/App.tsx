@@ -7590,6 +7590,7 @@ function GenericCRUD({
   serverSearchFields,
   serverSortKey,
   serverQueryParams,
+  initialFormData = {},
   allowReset = true,
   rowActions,
 }: {
@@ -7610,6 +7611,7 @@ function GenericCRUD({
   serverSearchFields?: string[],
   serverSortKey?: string,
   serverQueryParams?: Record<string, string>,
+  initialFormData?: Record<string, any>,
   allowReset?: boolean,
   rowActions?: (item: any) => React.ReactNode,
 }) {
@@ -10044,6 +10046,7 @@ function FloorManagement() {
       afterSubmit={afterSubmit}
       prepareFormData={prepareFormData}
       onDataChanged={refreshBlocks}
+      initialFormData={{ floor_count: 1, first_floor_number: 0 }}
     />
   );
 }
