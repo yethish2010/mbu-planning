@@ -11011,6 +11011,16 @@ function RoomManagement() {
         && ROOM_COUNT_EXCLUDED_ACCESS_TYPES.has(getEffectiveBaseRoomTypeDisplay(room))
       );
       const countedPhysicalRooms = roomsInBuilding.filter(isIncludedInPhysicalRoomCount);
+      const excludedRecordRows = [
+        ...parentContainerRooms.map(room => [
+          ...detailRows[roomsInBuilding.indexOf(room)],
+          'Parent container: represented by its child rooms',
+        ]),
+        ...accessRooms.map(room => [
+          ...detailRows[roomsInBuilding.indexOf(room)],
+          'Access & circulation space',
+        ]),
+      ];
       const getCategorySummaryDetail = (category: string, categoryRooms: any[]) => {
         if (category !== 'Restroom') return '-';
 
@@ -11045,8 +11055,8 @@ function RoomManagement() {
           roomsInBuilding.filter(room => !isRoomBookable(room)).length,
           roomsInBuilding.filter(room => (room?.status || 'Available') === 'Available').length,
           roomsInBuilding.filter(room => room?.status === 'Maintenance').length],
-        [selectedBuilding.name, 'Excluded Parent Containers', parentContainerRooms.length, '-', '-', '-', '-', '-'],
-        [selectedBuilding.name, 'Excluded Access & Circulation', accessRooms.length, '-', '-', '-', '-', '-'],
+        [selectedBuilding.name, 'Excluded Parent Containers', parentContainerRooms.length, 'See Excluded Records', '-', '-', '-', '-'],
+        [selectedBuilding.name, 'Excluded Access & Circulation', accessRooms.length, 'See Excluded Records', '-', '-', '-', '-'],
         [selectedBuilding.name, 'Counted Physical Rooms / Spaces', countedPhysicalRooms.length,
           '-',
           countedPhysicalRooms.filter(isRoomBookable).length,
@@ -11070,6 +11080,11 @@ function RoomManagement() {
         {
           name: 'Rooms Only',
           rows: [detailHeaders, ...countedPhysicalRooms.map(room => detailRows[roomsInBuilding.indexOf(room)])],
+          headerRowCount: 1,
+        },
+        {
+          name: 'Excluded Records',
+          rows: [[...detailHeaders, 'Exclusion Reason'], ...excludedRecordRows],
           headerRowCount: 1,
         },
         ...sheetCategoryEntries.map(([category, categoryRooms]) => ({
