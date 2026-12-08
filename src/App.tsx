@@ -9764,7 +9764,9 @@ function FloorManagement() {
   }, []);
 
   const isBlockBasedBuilding = (building: any) =>
-    building?.structure_type === 'blocks' || (Number(building?.planned_block_count) || 0) > 0;
+    building?.structure_type === 'blocks' ||
+    (Number(building?.planned_block_count) || 0) > 0 ||
+    blocks.some(block => idsMatch(block?.building_id, building?.id) && !isImplicitBuildingBlock(block, building));
   const isDirectFloorBuilding = (building: any) =>
     !!building && !isBlockBasedBuilding(building);
   const getFloorSequenceDescription = (description: unknown, floorNumber: number) => {
@@ -9834,7 +9836,7 @@ function FloorManagement() {
       formOnly: true,
       show: (_formData: any, editingItem: any) => !editingItem,
     },
-    { key: 'description', label: 'Description', fullWidth: true },
+    { key: 'description', label: 'Description', fullWidth: true, required: false },
   ];
 
   const prepareSubmitData = async (data: any, editingItem: any) => {
