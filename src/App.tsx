@@ -7593,6 +7593,7 @@ function GenericCRUD({
   initialFormData = {},
   allowReset = true,
   rowActions,
+  toolbarActions,
 }: {
   type: string,
   fields: any[],
@@ -7613,6 +7614,7 @@ function GenericCRUD({
   serverQueryParams?: Record<string, string>,
   initialFormData?: Record<string, any>,
   allowReset?: boolean,
+  toolbarActions?: React.ReactNode,
   rowActions?: (item: any) => React.ReactNode,
 }) {
   const [data, setData] = useState<any[]>([]);
@@ -8083,6 +8085,7 @@ function GenericCRUD({
             <FileSpreadsheet size={18} />
             Export Excel
           </button>
+          {toolbarActions}
           {lastImportAudit?.auditRows?.length ? (
             <button
               onClick={downloadImportAudit}
@@ -10890,6 +10893,130 @@ function RoomManagement() {
     return { headers, rows };
   };
 
+  const downloadBuildingInventory = async () => {
+    const selectedBuilding = buildings.find(building => idsMatch(building.id, roomFilters.building_id));
+    if (!selectedBuilding) {
+      alert('Select a Building before exporting its room inventory. Block and Floor filters are optional.');
+      return;
+    }
+
+    try {
+      const params = new URLSearchParams({
+        paginate: '1',
+        page: '1',
+        pageSize: '200',
+        sortKey: 'room_number',
+        sortDir: 'asc',
+        building_id: selectedBuilding.id.toString(),
+      });
+      if (roomFilters.block_id) params.set('block_id', roomFilters.block_id);
+      if (roomFilters.floor_id) params.set('floor_id', roomFilters.floor_id);
+
+      const inventoryRooms: any[] = [];
+      let page = 1;
+      let total = 0;
+      do {
+        params.set('page', page.toString());
+        const response = await apiJson(`/api/rooms?${params.toString()}`);
+        if (Array.isArray(response)) {
+          inventoryRooms.push(...response);
+          break;
+        }
+        const pageItems = Array.isArray(response?.items) ? response.items : [];
+        inventoryRooms.push(...pageItems);
+        total = Number(response?.total || 0);
+        if (!pageItems.length) break;
+        page += 1;
+      } while (inventoryRooms.length < total);
+
+      const roomsInBuilding = inventoryRooms
+        .filter(room => {
+          const location = getRoomLocation(room);
+          return idsMatch(location.building?.id, selectedBuilding.id);
+        })
+        .sort((left, right) => compareRoomsByNaturalOrder(left, right, inventoryRooms));
+
+      if (!roomsInBuilding.length) {
+        alert(`No room records were found for ${selectedBuilding.name} with the selected filters.`);
+        return;
+      }
+
+      const detailHeaders = [
+        'Room ID', 'Room Number', 'Room Name', 'Room Aliases', 'Building', 'Block / Direct Floors', 'Floor',
+        'Room Layout', 'Room Type', 'Sub Room Type', 'Sub Room Name', 'Parent Room', 'Usage Category',
+        'Is Bookable', 'Capacity', 'Status', 'Lab Name', 'Sub Lab Name', 'Restroom For',
+      ];
+      const detailRows = roomsInBuilding.map(room => {
+        const { floor, block, building } = getRoomLocation(room);
+        const roomType = getEffectiveBaseRoomTypeDisplay(room) || 'Unspecified';
+        const roomLayout = normalizeRoomLayoutValue(room?.room_layout);
+        const isChildRoom = HIERARCHY_CHILD_ROOM_LAYOUTS.includes(roomLayout);
+        const parentRoom = room?.parent_room_id
+          ? inventoryRooms.find(candidate => idsMatch(candidate.id, room.parent_room_id))
+          : null;
+        return [
+          room?.room_id || '',
+          room?.room_number || '',
+          isChildRoom ? '-' : (getRoomNameDisplay(room) || '-'),
+          getRoomAliasList(room).join(', ') || '-',
+          building?.name || selectedBuilding.name,
+          block ? getBlockDisplayLabel(block, building) : '-',
+          floor ? getFloorDisplayLabel(floor, blocks, buildings) : '-',
+          roomLayout || '-',
+          isChildRoom ? '-' : roomType,
+          isChildRoom ? roomType : '-',
+          room?.room_section_name || '-',
+          parentRoom ? getRoomDisplayLabel(parentRoom, inventoryRooms) : '-',
+          normalizeUsageCategoryValue(room?.usage_category, roomType) || '-',
+          isRoomBookable(room) ? 'Yes' : 'No',
+          isCapacityRoomType(roomType) ? (room?.capacity ?? 0) : '-',
+          room?.status || 'Available',
+          roomType === 'Lab' && !isChildRoom ? (room?.lab_name || '-') : '-',
+          roomType === 'Lab' && isChildRoom ? (room?.lab_name || '-') : '-',
+          roomType === 'Restroom' ? (normalizeRestroomTypeValue(room?.restroom_type) || '-') : '-',
+        ];
+      });
+
+      const categoryEntries = Array.from(roomsInBuilding.reduce((groups, room) => {
+        const category = getEffectiveBaseRoomTypeDisplay(room) || 'Unspecified';
+        const existing = groups.get(category) || [];
+        existing.push(room);
+        groups.set(category, existing);
+        return groups;
+      }, new Map<string, any[]>()).entries()).sort(([left], [right]) => left.localeCompare(right));
+
+      const summaryRows = [
+        ['Building', 'Room Category', 'Quantity', 'Bookable', 'Non-Bookable', 'Available', 'Maintenance'],
+        ...categoryEntries.map(([category, categoryRooms]) => [
+          selectedBuilding.name,
+          category,
+          categoryRooms.length,
+          categoryRooms.filter(isRoomBookable).length,
+          categoryRooms.filter(room => !isRoomBookable(room)).length,
+          categoryRooms.filter(room => (room?.status || 'Available') === 'Available').length,
+          categoryRooms.filter(room => room?.status === 'Maintenance').length,
+        ]),
+        [selectedBuilding.name, 'Total Registered Rooms', roomsInBuilding.length,
+          roomsInBuilding.filter(isRoomBookable).length,
+          roomsInBuilding.filter(room => !isRoomBookable(room)).length,
+          roomsInBuilding.filter(room => (room?.status || 'Available') === 'Available').length,
+          roomsInBuilding.filter(room => room?.status === 'Maintenance').length],
+      ];
+
+      await exportStyledWorkbook(`${selectedBuilding.name}_Room_Inventory.xlsx`, [
+        { name: 'Summary', rows: summaryRows, headerRowCount: 1 },
+        { name: 'All Rooms', rows: [detailHeaders, ...detailRows], headerRowCount: 1 },
+        ...categoryEntries.map(([category, categoryRooms]) => ({
+          name: category,
+          rows: [detailHeaders, ...categoryRooms.map(room => detailRows[roomsInBuilding.indexOf(room)])],
+          headerRowCount: 1,
+        })),
+      ]);
+    } catch (error: any) {
+      alert(`Building inventory export failed: ${error?.message || 'Unable to create the workbook.'}`);
+    }
+  };
+
   return (
     <GenericCRUD
       type="Room"
@@ -10906,6 +11033,18 @@ function RoomManagement() {
       onDataChanged={refreshRooms}
       dataSorter={(left, right) => compareRoomsByNaturalOrder(left, right, rooms)}
       filterControls={roomFilterControls}
+      toolbarActions={(
+        <button
+          type="button"
+          onClick={() => void downloadBuildingInventory()}
+          disabled={!roomFilters.building_id}
+          title={roomFilters.building_id ? 'Export all registered room records for the selected building' : 'Select a Building first'}
+          className="flex items-center gap-2 bg-violet-50 text-violet-700 border border-violet-200 px-4 py-2 rounded-lg font-bold hover:bg-violet-100 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <FileSpreadsheet size={18} />
+          Building Inventory
+        </button>
+      )}
     />
   );
 }
