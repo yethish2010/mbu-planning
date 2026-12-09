@@ -1220,6 +1220,9 @@ var normalizeRestroomTypeValue = (value) => {
   if (!normalized) return "";
   if (normalized === "male" || normalized === "boys" || normalized === "men") return "Male";
   if (normalized === "female" || normalized === "girls" || normalized === "women") return "Female";
+  if (["unisex", "all gender", "all-gender"].includes(normalized)) return "Unisex";
+  if (["private", "private restroom", "private / attached", "attached restroom"].includes(normalized)) return "Private / Attached";
+  if (normalized === "unspecified") return "Unspecified";
   return value?.toString().trim() || "";
 };
 var normalizeRoomLayoutValue = (value) => {
@@ -1236,6 +1239,7 @@ var HIERARCHY_PARENT_ROOM_LAYOUTS = ["Split Parent", "Inside Parent"];
 var HIERARCHY_CHILD_ROOM_LAYOUTS = ["Split Child", "Inside Child"];
 var HIERARCHY_ROOM_LAYOUTS = [...HIERARCHY_PARENT_ROOM_LAYOUTS, ...HIERARCHY_CHILD_ROOM_LAYOUTS];
 var PRIVATE_ATTACHED_RESTROOM_PARENT_TYPES = /* @__PURE__ */ new Set([
+  "Office",
   "HOD Cabin",
   "Dean Office",
   "Faculty Room",
@@ -1531,9 +1535,11 @@ var allowsBlankAttachedRestroomType = async (room) => {
 };
 var getRestroomValidationError = async (room) => {
   if (normalizeRoomTypeValue(room?.room_type) !== "Restroom") return null;
-  if (["Male", "Female"].includes(room?.restroom_type || "")) return null;
-  if (await allowsBlankAttachedRestroomType(room)) return null;
-  return "Please choose Male or Female for the restroom.";
+  if (["Male", "Female", "Unisex", "Unspecified"].includes(room?.restroom_type || "")) return null;
+  if (await allowsBlankAttachedRestroomType(room)) {
+    if (!room?.restroom_type || room.restroom_type === "Private / Attached") return null;
+  }
+  return "Please choose Male, Female, Unisex, or Unspecified for the restroom. Private / Attached is allowed only for a restroom attached to an office, HOD cabin, dean office, faculty room, or staff room.";
 };
 var getCurrentIndiaDate = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(/* @__PURE__ */ new Date());
 var normalizeIsoDate = (value) => {
