@@ -1577,9 +1577,16 @@ const ROOM_COUNT_EXCLUDED_ACCESS_TYPES = new Set([
   'Staircase',
 ]);
 
+// A split parent is a structural container whose child records represent the
+// actual spaces. "Inside Parent" is a usable room that happens to contain an
+// inside child (for example, a lab with a store), so it must still be counted.
+const ROOM_COUNT_EXCLUDED_PARENT_LAYOUTS = new Set(['Split Parent']);
+
+const isExcludedSplitParentContainer = (room: any) =>
+  ROOM_COUNT_EXCLUDED_PARENT_LAYOUTS.has(normalizeRoomLayoutValue(room?.room_layout));
+
 const isIncludedInPhysicalRoomCount = (room: any) => {
-  const layout = normalizeRoomLayoutValue(room?.room_layout);
-  if (HIERARCHY_PARENT_ROOM_LAYOUTS.includes(layout)) return false;
+  if (isExcludedSplitParentContainer(room)) return false;
   const roomType = getEffectiveBaseRoomTypeDisplay(room);
   return !ROOM_COUNT_EXCLUDED_ACCESS_TYPES.has(roomType);
 };
@@ -11003,18 +11010,16 @@ function RoomManagement() {
         return groups;
       }, new Map<string, any[]>()).entries()).sort(([left], [right]) => left.localeCompare(right));
 
-      const parentContainerRooms = roomsInBuilding.filter(room =>
-        HIERARCHY_PARENT_ROOM_LAYOUTS.includes(normalizeRoomLayoutValue(room?.room_layout))
-      );
+      const splitParentContainerRooms = roomsInBuilding.filter(isExcludedSplitParentContainer);
       const accessRooms = roomsInBuilding.filter(room =>
-        !HIERARCHY_PARENT_ROOM_LAYOUTS.includes(normalizeRoomLayoutValue(room?.room_layout))
+        !isExcludedSplitParentContainer(room)
         && ROOM_COUNT_EXCLUDED_ACCESS_TYPES.has(getEffectiveBaseRoomTypeDisplay(room))
       );
       const countedPhysicalRooms = roomsInBuilding.filter(isIncludedInPhysicalRoomCount);
       const excludedRecordRows = [
-        ...parentContainerRooms.map(room => [
+        ...splitParentContainerRooms.map(room => [
           ...detailRows[roomsInBuilding.indexOf(room)],
-          'Parent container: represented by its child rooms',
+          'Split parent container: represented by its child rooms',
         ]),
         ...accessRooms.map(room => [
           ...detailRows[roomsInBuilding.indexOf(room)],
@@ -11055,7 +11060,7 @@ function RoomManagement() {
           roomsInBuilding.filter(room => !isRoomBookable(room)).length,
           roomsInBuilding.filter(room => (room?.status || 'Available') === 'Available').length,
           roomsInBuilding.filter(room => room?.status === 'Maintenance').length],
-        [selectedBuilding.name, 'Excluded Parent Containers', parentContainerRooms.length, 'See Excluded Records', '-', '-', '-', '-'],
+        [selectedBuilding.name, 'Excluded Split Parent Containers', splitParentContainerRooms.length, 'See Excluded Records', '-', '-', '-', '-'],
         [selectedBuilding.name, 'Excluded Access & Circulation', accessRooms.length, 'See Excluded Records', '-', '-', '-', '-'],
         [selectedBuilding.name, 'Counted Physical Rooms / Spaces', countedPhysicalRooms.length,
           '-',
