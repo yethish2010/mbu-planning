@@ -10250,7 +10250,7 @@ function RoomManagement() {
     </div>
   );
 
-  const normalizeRoomFormPayload = (data: any, roomPool = rooms) => {
+  const normalizeRoomFormPayload = (data: any, roomPool = rooms, parentRoomOverride?: any) => {
     const roomType = normalizeRoomTypeValue(data.room_type);
     const parentRoomId = data.parent_room_id ? Number(data.parent_room_id) : null;
     const roomLayout = normalizeRoomLayoutValue(data.room_layout);
@@ -10294,7 +10294,7 @@ function RoomManagement() {
       throw new Error('A room cannot be inside itself.');
     }
 
-    const parentRoom = parentRoomId ? roomPool.find(room => room.id?.toString() === parentRoomId.toString()) : null;
+    const parentRoom = parentRoomOverride || (parentRoomId ? roomPool.find(room => room.id?.toString() === parentRoomId.toString()) : null);
     if (parentRoomId && !parentRoom) {
       throw new Error('Please select a valid parent room.');
     }
@@ -10766,6 +10766,15 @@ function RoomManagement() {
           );
           const parentRoomValue = normalizeOptionalImportValue(getImportValue(row, ['Parent Room', 'Inside / Parent Room']));
           const parentRoom = parentRoomValue ? findRoomByImportLabel(knownRooms, parentRoomValue) : null;
+          const importedParentRow = parentRoomValue
+            ? parentRows.find(candidate => getRowRoomLabels(candidate).includes(normalizeLookupValue(parentRoomValue)))
+            : null;
+          const parentRoomForValidation = importedParentRow && parentRoom
+            ? {
+                ...parentRoom,
+                room_type: normalizeRoomTypeValue(getImportValue(importedParentRow, ['Room Type', 'Sub Room Type'])),
+              }
+            : parentRoom;
 
           if (parentRoomValue && !parentRoom) {
             pushAudit(row, 'Failed', 'Parent lookup', `Parent room "${parentRoomValue}" was not found. Add the parent room first or check the room number.`);
@@ -10821,7 +10830,7 @@ function RoomManagement() {
 
           pendingRows.push({
             row,
-            payload: normalizeRoomFormPayload(payload, knownRooms),
+            payload: normalizeRoomFormPayload(payload, knownRooms, parentRoomForValidation),
           });
         } catch (err: any) {
           pushAudit(row, 'Failed', 'Import failed', err?.message || 'Unexpected import error.');
