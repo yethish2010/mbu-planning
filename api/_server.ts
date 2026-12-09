@@ -1175,7 +1175,8 @@ const normalizeRestroomTypeValue = (value: any) => {
   if (normalized === "male" || normalized === "boys" || normalized === "men") return "Male";
   if (normalized === "female" || normalized === "girls" || normalized === "women") return "Female";
   if (["unisex", "all gender", "all-gender"].includes(normalized)) return "Unisex";
-  if (["unspecified", "private", "private restroom", "unspecified / private"].includes(normalized)) return "Unspecified";
+  if (["private", "private restroom", "private / attached", "attached restroom"].includes(normalized)) return "Private / Attached";
+  if (normalized === "unspecified") return "Unspecified";
   return value?.toString().trim() || "";
 };
 
@@ -1553,11 +1554,11 @@ const allowsBlankAttachedRestroomType = async (room: any) => {
 
 const getRestroomValidationError = async (room: any) => {
   if (normalizeRoomTypeValue(room?.room_type) !== "Restroom") return null;
-  if (["Male", "Female", "Unisex"].includes(room?.restroom_type || "")) return null;
+  if (["Male", "Female", "Unisex", "Unspecified"].includes(room?.restroom_type || "")) return null;
   if (await allowsBlankAttachedRestroomType(room)) {
-    if (!room?.restroom_type || room.restroom_type === "Unspecified") return null;
+    if (!room?.restroom_type || room.restroom_type === "Private / Attached") return null;
   }
-  return "Please choose Male, Female, or Unisex for the restroom. Unspecified is allowed only for a private restroom attached to an office, HOD cabin, dean office, faculty room, or staff room.";
+  return "Please choose Male, Female, Unisex, or Unspecified for the restroom. Private / Attached is allowed only for a restroom attached to an office, HOD cabin, dean office, faculty room, or staff room.";
 };
 
 const getCurrentIndiaDate = () =>

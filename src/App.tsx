@@ -1330,7 +1330,7 @@ const BOOKING_OPEN_WORKFLOW_STATUSES = [
 ];
 const BOOKING_CANCELLATION_STATUSES = ['Rejected', 'Postponed'];
 const BOOKING_NO_ROOM_OUTCOME_STATUSES = ['No Room Available', 'Waitlisted'];
-const RESTROOM_TYPE_OPTIONS = ['Male', 'Female', 'Unisex', 'Unspecified'];
+const RESTROOM_TYPE_OPTIONS = ['Male', 'Female', 'Unisex', 'Private / Attached', 'Unspecified'];
 const ROOM_LAYOUT_OPTIONS = ['Normal', 'Shared Room', 'Split Parent', 'Split Child', 'Inside Parent', 'Inside Child'];
 const HIERARCHY_PARENT_ROOM_LAYOUTS = ['Split Parent', 'Inside Parent'];
 const HIERARCHY_CHILD_ROOM_LAYOUTS = ['Split Child', 'Inside Child'];
@@ -1498,7 +1498,8 @@ const normalizeRestroomTypeValue = (value: unknown) => {
   if (['male', 'boys', 'men'].includes(normalized)) return 'Male';
   if (['female', 'girls', 'women'].includes(normalized)) return 'Female';
   if (['unisex', 'all gender', 'all-gender'].includes(normalized)) return 'Unisex';
-  if (['unspecified', 'private', 'private restroom', 'unspecified / private'].includes(normalized)) return 'Unspecified';
+  if (['private', 'private restroom', 'private / attached', 'attached restroom'].includes(normalized)) return 'Private / Attached';
+  if (normalized === 'unspecified') return 'Unspecified';
   return value?.toString().trim() || '';
 };
 
@@ -2982,7 +2983,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
       'A child room can have a different room type and lab name from its parent room.',
       'Capacity is required for all bookable teaching, event, meeting, sports, and lab room types. For those parent rows and child rows, fill Capacity. For non-bookable support spaces, leave Capacity blank and it will be imported as 0.',
       'For offices, cabins, examination sections, library/reading rooms, admin/support/service rooms, restrooms, and access spaces, leave Is Bookable and Capacity blank. They are imported as non-bookable spaces with capacity 0.',
-      'Restroom For should be filled as Male, Female, or Unisex for public restrooms. Attached/private child restrooms inside an Office, HOD Cabin, Dean Office, Faculty Room, or Staff Room may be left blank; they are imported as Unspecified.',
+      'Restroom For should be filled as Male, Female, or Unisex for public restrooms. Attached/private child restrooms inside an Office, HOD Cabin, Dean Office, Faculty Room, or Staff Room may be left blank; they are imported as Private / Attached. Use Unspecified only when restroom information still needs verification.',
       'During import, a parent row with Sub Room Count must have the same number of matching child rows in the same Excel file.',
     ],
     exampleRows: [
@@ -10327,13 +10328,13 @@ function RoomManagement() {
       payload.restroom_type = '';
     } else if (roomType === 'Restroom') {
       if (allowsBlankRestroomType && !payload.restroom_type) {
-        payload.restroom_type = 'Unspecified';
+        payload.restroom_type = 'Private / Attached';
       }
       if (!RESTROOM_TYPE_OPTIONS.includes(payload.restroom_type)) {
-        throw new Error('Please select Male, Female, or Unisex for the restroom.');
+        throw new Error('Please select Male, Female, Unisex, Private / Attached, or Unspecified for the restroom.');
       }
-      if (payload.restroom_type === 'Unspecified' && !allowsBlankRestroomType) {
-        throw new Error('Unspecified is only allowed for a private restroom attached to an office, HOD cabin, dean office, faculty room, or staff room.');
+      if (payload.restroom_type === 'Private / Attached' && !allowsBlankRestroomType) {
+        throw new Error('Private / Attached is only allowed for a restroom attached to an office, HOD cabin, dean office, faculty room, or staff room.');
       }
       payload.lab_name = '';
     } else {
@@ -11038,10 +11039,10 @@ function RoomManagement() {
       const getCategorySummaryDetail = (category: string, categoryRooms: any[]) => {
         if (category !== 'Restroom') return '-';
 
-        const genderOrder = ['Male', 'Female', 'Unisex', 'Unspecified'];
+        const genderOrder = ['Male', 'Female', 'Unisex', 'Private / Attached', 'Unspecified'];
         const counts = categoryRooms.reduce((result, room) => {
           const restroomFor = normalizeRestroomTypeValue(room?.restroom_type);
-          const gender = ['Male', 'Female', 'Unisex'].includes(restroomFor) ? restroomFor : 'Unspecified';
+          const gender = RESTROOM_TYPE_OPTIONS.includes(restroomFor) ? restroomFor : 'Unspecified';
           result[gender] = (result[gender] || 0) + 1;
           return result;
         }, {} as Record<string, number>);
