@@ -1330,12 +1330,13 @@ const BOOKING_OPEN_WORKFLOW_STATUSES = [
 ];
 const BOOKING_CANCELLATION_STATUSES = ['Rejected', 'Postponed'];
 const BOOKING_NO_ROOM_OUTCOME_STATUSES = ['No Room Available', 'Waitlisted'];
-const RESTROOM_TYPE_OPTIONS = ['Male', 'Female'];
+const RESTROOM_TYPE_OPTIONS = ['Male', 'Female', 'Unisex', 'Unspecified'];
 const ROOM_LAYOUT_OPTIONS = ['Normal', 'Shared Room', 'Split Parent', 'Split Child', 'Inside Parent', 'Inside Child'];
 const HIERARCHY_PARENT_ROOM_LAYOUTS = ['Split Parent', 'Inside Parent'];
 const HIERARCHY_CHILD_ROOM_LAYOUTS = ['Split Child', 'Inside Child'];
 const HIERARCHY_ROOM_LAYOUTS = [...HIERARCHY_PARENT_ROOM_LAYOUTS, ...HIERARCHY_CHILD_ROOM_LAYOUTS];
 const PRIVATE_ATTACHED_RESTROOM_PARENT_TYPES = new Set([
+  'Office',
   'HOD Cabin',
   'Dean Office',
   'Faculty Room',
@@ -1492,10 +1493,12 @@ const normalizeRoomTypeValue = (value: unknown) => {
 };
 
 const normalizeRestroomTypeValue = (value: unknown) => {
-  const normalized = normalizeLookupValue(value);
+  const normalized = normalizeOptionalImportLookupValue(value);
   if (!normalized) return '';
   if (['male', 'boys', 'men'].includes(normalized)) return 'Male';
   if (['female', 'girls', 'women'].includes(normalized)) return 'Female';
+  if (['unisex', 'all gender', 'all-gender'].includes(normalized)) return 'Unisex';
+  if (['unspecified', 'private', 'private restroom', 'unspecified / private'].includes(normalized)) return 'Unspecified';
   return value?.toString().trim() || '';
 };
 
@@ -2979,7 +2982,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
       'A child room can have a different room type and lab name from its parent room.',
       'Capacity is required for all bookable teaching, event, meeting, sports, and lab room types. For those parent rows and child rows, fill Capacity. For non-bookable support spaces, leave Capacity blank and it will be imported as 0.',
       'For offices, cabins, examination sections, library/reading rooms, admin/support/service rooms, restrooms, and access spaces, leave Is Bookable and Capacity blank. They are imported as non-bookable spaces with capacity 0.',
-      'Restroom For should be filled for stable public categories like Male or Female. For attached/private child restrooms inside HOD Cabin, Dean Office, Faculty Room, or Staff Room, you can leave Restroom For blank.',
+      'Restroom For should be filled as Male, Female, or Unisex for public restrooms. Attached/private child restrooms inside an Office, HOD Cabin, Dean Office, Faculty Room, or Staff Room may be left blank; they are imported as Unspecified.',
       'During import, a parent row with Sub Room Count must have the same number of matching child rows in the same Excel file.',
     ],
     exampleRows: [
@@ -10323,8 +10326,14 @@ function RoomManagement() {
       }
       payload.restroom_type = '';
     } else if (roomType === 'Restroom') {
-      if (!allowsBlankRestroomType && !RESTROOM_TYPE_OPTIONS.includes(payload.restroom_type)) {
-        throw new Error('Please select Male or Female for the restroom.');
+      if (allowsBlankRestroomType && !payload.restroom_type) {
+        payload.restroom_type = 'Unspecified';
+      }
+      if (!RESTROOM_TYPE_OPTIONS.includes(payload.restroom_type)) {
+        throw new Error('Please select Male, Female, or Unisex for the restroom.');
+      }
+      if (payload.restroom_type === 'Unspecified' && !allowsBlankRestroomType) {
+        throw new Error('Unspecified is only allowed for a private restroom attached to an office, HOD cabin, dean office, faculty room, or staff room.');
       }
       payload.lab_name = '';
     } else {

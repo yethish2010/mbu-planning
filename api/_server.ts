@@ -1174,6 +1174,8 @@ const normalizeRestroomTypeValue = (value: any) => {
   if (!normalized) return "";
   if (normalized === "male" || normalized === "boys" || normalized === "men") return "Male";
   if (normalized === "female" || normalized === "girls" || normalized === "women") return "Female";
+  if (["unisex", "all gender", "all-gender"].includes(normalized)) return "Unisex";
+  if (["unspecified", "private", "private restroom", "unspecified / private"].includes(normalized)) return "Unspecified";
   return value?.toString().trim() || "";
 };
 
@@ -1192,6 +1194,7 @@ const HIERARCHY_PARENT_ROOM_LAYOUTS = ["Split Parent", "Inside Parent"];
 const HIERARCHY_CHILD_ROOM_LAYOUTS = ["Split Child", "Inside Child"];
 const HIERARCHY_ROOM_LAYOUTS = [...HIERARCHY_PARENT_ROOM_LAYOUTS, ...HIERARCHY_CHILD_ROOM_LAYOUTS];
 const PRIVATE_ATTACHED_RESTROOM_PARENT_TYPES = new Set([
+  "Office",
   "HOD Cabin",
   "Dean Office",
   "Faculty Room",
@@ -1550,9 +1553,11 @@ const allowsBlankAttachedRestroomType = async (room: any) => {
 
 const getRestroomValidationError = async (room: any) => {
   if (normalizeRoomTypeValue(room?.room_type) !== "Restroom") return null;
-  if (["Male", "Female"].includes(room?.restroom_type || "")) return null;
-  if (await allowsBlankAttachedRestroomType(room)) return null;
-  return "Please choose Male or Female for the restroom.";
+  if (["Male", "Female", "Unisex"].includes(room?.restroom_type || "")) return null;
+  if (await allowsBlankAttachedRestroomType(room)) {
+    if (!room?.restroom_type || room.restroom_type === "Unspecified") return null;
+  }
+  return "Please choose Male, Female, or Unisex for the restroom. Unspecified is allowed only for a private restroom attached to an office, HOD cabin, dean office, faculty room, or staff room.";
 };
 
 const getCurrentIndiaDate = () =>
