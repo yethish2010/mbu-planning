@@ -1242,6 +1242,7 @@ const ROOM_TYPE_OPTIONS = [
   'Conference Room',
   'Corridor',
   'Dean Office',
+  'DFA Office',
   'Electrical Room',
   'Emergency Exit',
   'Entrance',
@@ -1266,6 +1267,7 @@ const ROOM_TYPE_OPTIONS = [
   'Multipurpose Room',
   'Office',
   'Pantry',
+  'Placement Assessment Hall',
   'Reading Room',
   'Reception',
   'Records Room',
@@ -1279,6 +1281,7 @@ const ROOM_TYPE_OPTIONS = [
   'Staff Room',
   'Staircase',
   'Store',
+  'Student Activity Room',
   'Studio',
   'Tutorial Room',
   'Utility',
@@ -1330,23 +1333,15 @@ const BOOKING_OPEN_WORKFLOW_STATUSES = [
 ];
 const BOOKING_CANCELLATION_STATUSES = ['Rejected', 'Postponed'];
 const BOOKING_NO_ROOM_OUTCOME_STATUSES = ['No Room Available', 'Waitlisted'];
-const RESTROOM_TYPE_OPTIONS = ['Male', 'Female', 'Unisex', 'Private / Attached', 'Unspecified'];
+const RESTROOM_TYPE_OPTIONS = ['Male', 'Female', 'Unisex', 'Accessible / PwD', 'Private / Attached', 'Unspecified'];
 const ROOM_LAYOUT_OPTIONS = ['Normal', 'Shared Room', 'Split Parent', 'Split Child', 'Inside Parent', 'Inside Child'];
 const HIERARCHY_PARENT_ROOM_LAYOUTS = ['Split Parent', 'Inside Parent'];
 const HIERARCHY_CHILD_ROOM_LAYOUTS = ['Split Child', 'Inside Child'];
 const HIERARCHY_ROOM_LAYOUTS = [...HIERARCHY_PARENT_ROOM_LAYOUTS, ...HIERARCHY_CHILD_ROOM_LAYOUTS];
-const PRIVATE_ATTACHED_RESTROOM_PARENT_TYPES = new Set([
-  'Office',
-  'HOD Cabin',
-  'Dean Office',
-  'Faculty Room',
-  'Staff Room',
-]);
-
 const allowsBlankAttachedRestroomType = (roomType: unknown, roomLayout: unknown, parentRoom?: any) =>
   normalizeRoomTypeValue(roomType) === 'Restroom' &&
   HIERARCHY_CHILD_ROOM_LAYOUTS.includes(normalizeRoomLayoutValue(roomLayout)) &&
-  PRIVATE_ATTACHED_RESTROOM_PARENT_TYPES.has(normalizeRoomTypeValue(parentRoom?.room_type));
+  Boolean(parentRoom);
 const USAGE_CATEGORY_OPTIONS = ['Access', 'Administration', 'Dining', 'Examination', 'Healthcare', 'Lab Work', 'Meeting', 'Multipurpose', 'Office', 'Restricted', 'Restroom', 'Security', 'Sports', 'Storage', 'Teaching', 'Utility'];
 const BOOKABLE_ROOM_TYPES = new Set([
   'Classroom',
@@ -1357,6 +1352,7 @@ const BOOKABLE_ROOM_TYPES = new Set([
   'Conference Room',
   'Auditorium',
   'Exam Hall',
+  'Placement Assessment Hall',
   'Multipurpose Room',
   'Multipurpose Classroom',
   'Multipurpose Lecture Hall',
@@ -1372,6 +1368,7 @@ const BOOKABLE_ROOM_TYPES = new Set([
   'Board Room',
   'Sports Room',
   'Gym',
+  'Student Activity Room',
 ]);
 const BOOKABLE_USAGE_CATEGORIES = new Set(['Teaching', 'Lab Work', 'Multipurpose', 'Meeting']);
 const CAPACITY_ROOM_TYPES = new Set([
@@ -1383,6 +1380,7 @@ const CAPACITY_ROOM_TYPES = new Set([
   'Conference Room',
   'Auditorium',
   'Exam Hall',
+  'Placement Assessment Hall',
   'Multipurpose Room',
   'Multipurpose Classroom',
   'Multipurpose Lecture Hall',
@@ -1398,6 +1396,7 @@ const CAPACITY_ROOM_TYPES = new Set([
   'Board Room',
   'Sports Room',
   'Gym',
+  'Student Activity Room',
 ]);
 const NON_CAPACITY_ROOM_TYPES = new Set([
   'Office',
@@ -1405,6 +1404,7 @@ const NON_CAPACITY_ROOM_TYPES = new Set([
   'Staff Room',
   'HOD Cabin',
   'Dean Office',
+  'DFA Office',
   'Examination Section',
   'Admin Office',
   'Reception',
@@ -1444,6 +1444,7 @@ const normalizeRoomTypeValue = (value: unknown) => {
   if (['tutorial', 'tutorial room'].includes(normalized)) return 'Tutorial Room';
   if (['auditorium', 'auditoriums'].includes(normalized)) return 'Auditorium';
   if (['exam hall', 'examination hall'].includes(normalized)) return 'Exam Hall';
+  if (['placement assessment hall', 'placement assessment', 'placement hall', 'assessment hall', 'placement test hall', 'placement exam hall'].includes(normalized)) return 'Placement Assessment Hall';
   if (['multipurpose room', 'multi purpose room', 'multi-purpose room', 'multipurpose hall', 'multi purpose hall', 'multi-purpose hall'].includes(normalized)) return 'Multipurpose Room';
   if (['multipurpose classroom', 'multi purpose classroom', 'multi-purpose classroom'].includes(normalized)) return 'Multipurpose Classroom';
   if (['multipurpose lecture hall', 'multi purpose lecture hall', 'multi-purpose lecture hall', 'lecture hall lab', 'lecture hall/lab'].includes(normalized)) return 'Multipurpose Lecture Hall';
@@ -1459,6 +1460,7 @@ const normalizeRoomTypeValue = (value: unknown) => {
   if (['staff room'].includes(normalized)) return 'Staff Room';
   if (['hod cabin', 'hod room', 'head room'].includes(normalized)) return 'HOD Cabin';
   if (['dean office', 'dean room'].includes(normalized)) return 'Dean Office';
+  if (['dfa office', 'd f a office', 'director of financial affairs office', 'director finance and administration office'].includes(normalized)) return 'DFA Office';
   if (['admin office', 'administration office'].includes(normalized)) return 'Admin Office';
   if (['examination section', 'exam section', 'examination cell', 'exam cell'].includes(normalized)) return 'Examination Section';
   if (['entrance', 'entry', 'entry point'].includes(normalized)) return 'Entrance';
@@ -1479,6 +1481,7 @@ const normalizeRoomTypeValue = (value: unknown) => {
   if (['medical room', 'sick room', 'first aid room'].includes(normalized)) return 'Medical Room';
   if (['security room', 'guard room'].includes(normalized)) return 'Security Room';
   if (['sports room', 'sports hall'].includes(normalized)) return 'Sports Room';
+  if (['student activity room', 'student activities room', 'student activity hall', 'student activities hall', 'student activity centre', 'student activity center'].includes(normalized)) return 'Student Activity Room';
   const prefixedMatch = ROOM_TYPE_MATCH_ORDER.find((option) => {
     const normalizedOption = normalizeLookupValue(option);
     return (
@@ -1498,6 +1501,7 @@ const normalizeRestroomTypeValue = (value: unknown) => {
   if (['male', 'boys', 'men'].includes(normalized)) return 'Male';
   if (['female', 'girls', 'women'].includes(normalized)) return 'Female';
   if (['unisex', 'all gender', 'all-gender'].includes(normalized)) return 'Unisex';
+  if (['accessible', 'accessible restroom', 'accessible toilet', 'pwd', 'p w d', 'person with disability', 'persons with disabilities', 'physically disabled', 'physically handicapped', 'divyang', 'divyang friendly', 'divyang-friendly'].includes(normalized)) return 'Accessible / PwD';
   if (['private', 'private restroom', 'private / attached', 'attached restroom'].includes(normalized)) return 'Private / Attached';
   if (normalized === 'unspecified') return 'Unspecified';
   return value?.toString().trim() || '';
@@ -1523,10 +1527,12 @@ const normalizeUsageCategoryValue = (value: unknown, roomType?: unknown) => {
 
   const normalizedRoomType = normalizeRoomTypeValue(roomType);
   if (['Multipurpose Room', 'Multipurpose Classroom', 'Multipurpose Lecture Hall', 'Classroom Lab', 'Multipurpose Lab'].includes(normalizedRoomType)) return 'Multipurpose';
+  if (normalizedRoomType === 'Student Activity Room') return 'Multipurpose';
   if (['Lab', 'Computer Lab', 'Research Lab', 'Language Lab', 'Workshop', 'Studio'].includes(normalizedRoomType)) return 'Lab Work';
   if (['Classroom', 'Smart Classroom', 'Lecture Hall', 'Tutorial Room', 'Seminar Hall', 'Auditorium', 'Exam Hall', 'Library', 'Reading Room'].includes(normalizedRoomType)) return 'Teaching';
+  if (normalizedRoomType === 'Placement Assessment Hall') return 'Examination';
   if (['Conference Room', 'Meeting Room', 'Board Room'].includes(normalizedRoomType)) return 'Meeting';
-  if (['Office', 'Faculty Room', 'Staff Room', 'HOD Cabin', 'Dean Office'].includes(normalizedRoomType)) return 'Office';
+  if (['Office', 'Faculty Room', 'Staff Room', 'HOD Cabin', 'Dean Office', 'DFA Office'].includes(normalizedRoomType)) return 'Office';
   if (normalizedRoomType === 'Examination Section') return 'Examination';
   if (['Admin Office', 'Reception', 'Waiting Area'].includes(normalizedRoomType)) return 'Administration';
   if (['Entrance', 'Main Entrance', 'Emergency Exit', 'Exit', 'Corridor', 'Staircase'].includes(normalizedRoomType)) return 'Access';
@@ -2983,7 +2989,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
       'A child room can have a different room type and lab name from its parent room.',
       'Capacity is required for all bookable teaching, event, meeting, sports, and lab room types. For those parent rows and child rows, fill Capacity. For non-bookable support spaces, leave Capacity blank and it will be imported as 0.',
       'For offices, cabins, examination sections, library/reading rooms, admin/support/service rooms, restrooms, and access spaces, leave Is Bookable and Capacity blank. They are imported as non-bookable spaces with capacity 0.',
-      'Restroom For should be filled as Male, Female, or Unisex for public restrooms. Attached/private child restrooms inside an Office, HOD Cabin, Dean Office, Faculty Room, or Staff Room may be left blank; they are imported as Private / Attached. Use Unspecified only when restroom information still needs verification.',
+      'Restroom For should be filled as Male, Female, Unisex, or Accessible / PwD for public restrooms. An attached/private child restroom inside any parent room may be left blank; it is imported as Private / Attached. Use Unspecified only when restroom information still needs verification.',
       'During import, a parent row with Sub Room Count must have the same number of matching child rows in the same Excel file.',
     ],
     exampleRows: [
@@ -10261,7 +10267,12 @@ function RoomManagement() {
     const effectiveLabName = (isChildLayout ? (childLabName || parentLabName) : (parentLabName || childLabName));
     const effectiveRoomName = isChildLayout ? '' : (parentRoomName || effectiveLabName || data.room_section_name?.toString().trim() || '');
     const isInfrastructureSpace = isNonCapacityRoomType(roomType);
-    const requiresCapacity = isCapacityRoomType(roomType);
+    // A conference hall, lab, or other capacity-capable space only needs a
+    // capacity when it is available for bookings. Non-bookable spaces are
+    // still valid inventory records (for example, a restricted conference
+    // hall), and should retain a capacity of zero.
+    const isBookable = !isInfrastructureSpace && normalizeBooleanLikeValue(data.is_bookable, true);
+    const requiresCapacity = isCapacityRoomType(roomType) && isBookable;
     const payload = {
       ...data,
       room_name: effectiveRoomName,
@@ -10274,7 +10285,7 @@ function RoomManagement() {
       sub_room_count: data.sub_room_count === '' || data.sub_room_count == null ? null : Math.max(0, parseInt(data.sub_room_count, 10) || 0),
       room_section_name: data.room_section_name?.toString().trim() || '',
       usage_category: normalizeUsageCategoryValue(data.usage_category, roomType),
-      is_bookable: isInfrastructureSpace ? 0 : normalizeBooleanLikeValue(data.is_bookable, true) ? 1 : 0,
+      is_bookable: isBookable ? 1 : 0,
       capacity: requiresCapacity ? parseInt(data.capacity, 10) || 0 : 0,
     };
     delete payload.sub_lab_name;
@@ -10331,10 +10342,10 @@ function RoomManagement() {
         payload.restroom_type = 'Private / Attached';
       }
       if (!RESTROOM_TYPE_OPTIONS.includes(payload.restroom_type)) {
-        throw new Error('Please select Male, Female, Unisex, Private / Attached, or Unspecified for the restroom.');
+        throw new Error('Please select Male, Female, Unisex, Accessible / PwD, Private / Attached, or Unspecified for the restroom.');
       }
       if (payload.restroom_type === 'Private / Attached' && !allowsBlankRestroomType) {
-        throw new Error('Private / Attached is only allowed for a restroom attached to an office, HOD cabin, dean office, faculty room, or staff room.');
+        throw new Error('Private / Attached is allowed only for a restroom configured as an attached child room with a parent room.');
       }
       payload.lab_name = '';
     } else {
@@ -10765,7 +10776,13 @@ function RoomManagement() {
             )
           );
           const parentRoomValue = normalizeOptionalImportValue(getImportValue(row, ['Parent Room', 'Inside / Parent Room']));
-          const parentRoom = parentRoomValue ? findRoomByImportLabel(knownRooms, parentRoomValue) : null;
+          // Parent labels may be reused elsewhere on campus. Resolve a child
+          // room's parent only from its own floor so a same-numbered room in a
+          // different block or building cannot cause a false floor mismatch.
+          const roomsOnImportedFloor = floor?.id != null
+            ? knownRooms.filter(candidate => idsMatch(candidate.floor_id, floor.id))
+            : knownRooms;
+          const parentRoom = parentRoomValue ? findRoomByImportLabel(roomsOnImportedFloor, parentRoomValue) : null;
           const importedParentRow = parentRoomValue
             ? parentRows.find(candidate => getRowRoomLabels(candidate).includes(normalizeLookupValue(parentRoomValue)))
             : null;

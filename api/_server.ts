@@ -1068,6 +1068,7 @@ const ROOM_TYPE_MATCH_ORDER = [
   "Conference Room",
   "Corridor",
   "Dean Office",
+  "DFA Office",
   "Electrical Room",
   "Emergency Exit",
   "Entrance",
@@ -1092,6 +1093,7 @@ const ROOM_TYPE_MATCH_ORDER = [
   "Multipurpose Room",
   "Office",
   "Pantry",
+  "Placement Assessment Hall",
   "Reading Room",
   "Reception",
   "Records Room",
@@ -1105,6 +1107,7 @@ const ROOM_TYPE_MATCH_ORDER = [
   "Staff Room",
   "Staircase",
   "Store",
+  "Student Activity Room",
   "Studio",
   "Tutorial Room",
   "Utility",
@@ -1121,6 +1124,7 @@ const normalizeRoomTypeValue = (value: any) => {
   if (["tutorial", "tutorial room"].includes(normalized)) return "Tutorial Room";
   if (["auditorium", "auditoriums"].includes(normalized)) return "Auditorium";
   if (["exam hall", "examination hall"].includes(normalized)) return "Exam Hall";
+  if (["placement assessment hall", "placement assessment", "placement hall", "assessment hall", "placement test hall", "placement exam hall"].includes(normalized)) return "Placement Assessment Hall";
   if (["multipurpose room", "multi purpose room", "multi-purpose room", "multipurpose hall", "multi purpose hall", "multi-purpose hall"].includes(normalized)) return "Multipurpose Room";
   if (["multipurpose classroom", "multi purpose classroom", "multi-purpose classroom"].includes(normalized)) return "Multipurpose Classroom";
   if (["multipurpose lecture hall", "multi purpose lecture hall", "multi-purpose lecture hall", "lecture hall lab", "lecture hall/lab"].includes(normalized)) return "Multipurpose Lecture Hall";
@@ -1136,6 +1140,7 @@ const normalizeRoomTypeValue = (value: any) => {
   if (["staff room"].includes(normalized)) return "Staff Room";
   if (["hod cabin", "hod room", "head room"].includes(normalized)) return "HOD Cabin";
   if (["dean office", "dean room"].includes(normalized)) return "Dean Office";
+  if (["dfa office", "d f a office", "director of financial affairs office", "director finance and administration office"].includes(normalized)) return "DFA Office";
   if (["admin office", "administration office"].includes(normalized)) return "Admin Office";
   if (["examination section", "exam section", "examination cell", "exam cell"].includes(normalized)) return "Examination Section";
   if (["entrance", "entry", "entry point"].includes(normalized)) return "Entrance";
@@ -1156,6 +1161,7 @@ const normalizeRoomTypeValue = (value: any) => {
   if (["medical room", "sick room", "first aid room"].includes(normalized)) return "Medical Room";
   if (["security room", "guard room"].includes(normalized)) return "Security Room";
   if (["sports room", "sports hall"].includes(normalized)) return "Sports Room";
+  if (["student activity room", "student activities room", "student activity hall", "student activities hall", "student activity centre", "student activity center"].includes(normalized)) return "Student Activity Room";
   const prefixedMatch = ROOM_TYPE_MATCH_ORDER.find((option) => {
     const normalizedOption = option.toLowerCase();
     return (
@@ -1175,6 +1181,7 @@ const normalizeRestroomTypeValue = (value: any) => {
   if (normalized === "male" || normalized === "boys" || normalized === "men") return "Male";
   if (normalized === "female" || normalized === "girls" || normalized === "women") return "Female";
   if (["unisex", "all gender", "all-gender"].includes(normalized)) return "Unisex";
+  if (["accessible", "accessible restroom", "accessible toilet", "pwd", "p w d", "person with disability", "persons with disabilities", "physically disabled", "physically handicapped", "divyang", "divyang friendly", "divyang-friendly"].includes(normalized)) return "Accessible / PwD";
   if (["private", "private restroom", "private / attached", "attached restroom"].includes(normalized)) return "Private / Attached";
   if (normalized === "unspecified") return "Unspecified";
   return value?.toString().trim() || "";
@@ -1194,14 +1201,6 @@ const normalizeRoomLayoutValue = (value: any) => {
 const HIERARCHY_PARENT_ROOM_LAYOUTS = ["Split Parent", "Inside Parent"];
 const HIERARCHY_CHILD_ROOM_LAYOUTS = ["Split Child", "Inside Child"];
 const HIERARCHY_ROOM_LAYOUTS = [...HIERARCHY_PARENT_ROOM_LAYOUTS, ...HIERARCHY_CHILD_ROOM_LAYOUTS];
-const PRIVATE_ATTACHED_RESTROOM_PARENT_TYPES = new Set([
-  "Office",
-  "HOD Cabin",
-  "Dean Office",
-  "Faculty Room",
-  "Staff Room",
-]);
-
 const normalizeUsageCategoryValue = (value: any, roomType?: any) => {
   const normalized = value?.toString().trim().toLowerCase();
   const options = ["Access", "Administration", "Dining", "Examination", "Healthcare", "Lab Work", "Meeting", "Multipurpose", "Office", "Restricted", "Restroom", "Security", "Sports", "Storage", "Teaching", "Utility"];
@@ -1212,10 +1211,12 @@ const normalizeUsageCategoryValue = (value: any, roomType?: any) => {
 
   const normalizedRoomType = normalizeRoomTypeValue(roomType);
   if (["Multipurpose Room", "Multipurpose Classroom", "Multipurpose Lecture Hall", "Classroom Lab", "Multipurpose Lab"].includes(normalizedRoomType)) return "Multipurpose";
+  if (normalizedRoomType === "Student Activity Room") return "Multipurpose";
   if (["Lab", "Computer Lab", "Research Lab", "Language Lab", "Workshop", "Studio"].includes(normalizedRoomType)) return "Lab Work";
   if (["Classroom", "Smart Classroom", "Lecture Hall", "Tutorial Room", "Seminar Hall", "Auditorium", "Exam Hall", "Library", "Reading Room"].includes(normalizedRoomType)) return "Teaching";
+  if (normalizedRoomType === "Placement Assessment Hall") return "Examination";
   if (["Conference Room", "Meeting Room", "Board Room"].includes(normalizedRoomType)) return "Meeting";
-  if (["Office", "Faculty Room", "Staff Room", "HOD Cabin", "Dean Office"].includes(normalizedRoomType)) return "Office";
+  if (["Office", "Faculty Room", "Staff Room", "HOD Cabin", "Dean Office", "DFA Office"].includes(normalizedRoomType)) return "Office";
   if (normalizedRoomType === "Examination Section") return "Examination";
   if (["Admin Office", "Reception", "Waiting Area"].includes(normalizedRoomType)) return "Administration";
   if (["Entrance", "Main Entrance", "Emergency Exit", "Exit", "Corridor", "Staircase"].includes(normalizedRoomType)) return "Access";
@@ -1246,6 +1247,7 @@ const NON_CAPACITY_ROOM_TYPE_VALUES = [
   "Staff Room",
   "HOD Cabin",
   "Dean Office",
+  "DFA Office",
   "Admin Office",
   "Examination Section",
   "Reception",
@@ -1283,6 +1285,7 @@ const CAPACITY_ROOM_TYPE_VALUES = [
   "Conference Room",
   "Auditorium",
   "Exam Hall",
+  "Placement Assessment Hall",
   "Multipurpose Room",
   "Multipurpose Classroom",
   "Multipurpose Lecture Hall",
@@ -1298,6 +1301,7 @@ const CAPACITY_ROOM_TYPE_VALUES = [
   "Board Room",
   "Sports Room",
   "Gym",
+  "Student Activity Room",
 ];
 const isCapacityRoomType = (roomType: any) =>
   CAPACITY_ROOM_TYPE_VALUES.includes(normalizeRoomTypeValue(roomType));
@@ -1310,6 +1314,7 @@ const BOOKABLE_ROOM_TYPE_VALUES = [
   "Conference Room",
   "Auditorium",
   "Exam Hall",
+  "Placement Assessment Hall",
   "Multipurpose Room",
   "Multipurpose Classroom",
   "Multipurpose Lecture Hall",
@@ -1325,6 +1330,7 @@ const BOOKABLE_ROOM_TYPE_VALUES = [
   "Board Room",
   "Sports Room",
   "Gym",
+  "Student Activity Room",
 ];
 const BOOKABLE_USAGE_CATEGORY_VALUES = ["Teaching", "Lab Work", "Multipurpose", "Meeting"];
 const ROOM_ALIAS_PLACEHOLDER_VALUES = new Set(["-", "--", "---", "n/a", "na", "none", "null", "nil"]);
@@ -1547,18 +1553,16 @@ const allowsBlankAttachedRestroomType = async (room: any) => {
   if (normalizeRoomTypeValue(room?.room_type) !== "Restroom") return false;
   if (!HIERARCHY_CHILD_ROOM_LAYOUTS.includes(normalizeRoomLayoutValue(room?.room_layout))) return false;
   if (!room?.parent_room_id) return false;
-
-  const parentRoom = await db.prepare("SELECT room_type FROM rooms WHERE id = ?").get(room.parent_room_id) as any;
-  return PRIVATE_ATTACHED_RESTROOM_PARENT_TYPES.has(normalizeRoomTypeValue(parentRoom?.room_type));
+  return true;
 };
 
 const getRestroomValidationError = async (room: any) => {
   if (normalizeRoomTypeValue(room?.room_type) !== "Restroom") return null;
-  if (["Male", "Female", "Unisex", "Unspecified"].includes(room?.restroom_type || "")) return null;
+  if (["Male", "Female", "Unisex", "Accessible / PwD", "Unspecified"].includes(room?.restroom_type || "")) return null;
   if (await allowsBlankAttachedRestroomType(room)) {
     if (!room?.restroom_type || room.restroom_type === "Private / Attached") return null;
   }
-  return "Please choose Male, Female, Unisex, or Unspecified for the restroom. Private / Attached is allowed only for a restroom attached to an office, HOD cabin, dean office, faculty room, or staff room.";
+  return "Please choose Male, Female, Unisex, Accessible / PwD, or Unspecified for the restroom. Private / Attached is allowed for an attached child restroom with a parent room.";
 };
 
 const getCurrentIndiaDate = () =>
