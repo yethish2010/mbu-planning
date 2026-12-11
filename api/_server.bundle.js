@@ -1746,7 +1746,7 @@ var normalizeAcademicCalendarPayload = async (payload) => {
   if (timingProfile?.school_id && timingProfile.school_id.toString() !== department.school_id.toString()) {
     throw new Error("Selected timing profile does not belong to the selected school.");
   }
-  if (timingProfile?.specialization && normalizeAcademicContextText(timingProfile.specialization) !== normalizeAcademicContextText(nextPayload.specialization)) {
+  if (timingProfile?.specialization && nextPayload.specialization && normalizeAcademicContextText(timingProfile.specialization) !== normalizeAcademicContextText(nextPayload.specialization)) {
     throw new Error("Selected timing profile does not belong to the selected specialization / branch.");
   }
   nextPayload.department_id = department.id;
@@ -2309,13 +2309,16 @@ var ensureNotificationsTable = async () => {
       id ${idDefinition},
       target_role TEXT,
       target_name TEXT,
+      target_user_id INTEGER,
       target_department TEXT,
       title TEXT NOT NULL,
       message TEXT NOT NULL,
       created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP
     );
   `);
+  await ensureColumn("notifications", "target_user_id", "INTEGER");
   await ensureColumn("notifications", "target_department", "TEXT");
+  await db.exec("CREATE INDEX IF NOT EXISTS idx_notifications_created_at ON notifications (created_at DESC, id DESC)");
 };
 var ensureNotificationReadsTable = async () => {
   const timestampType = db.dialect === "postgres" ? "TIMESTAMP" : "DATETIME";
@@ -2329,6 +2332,7 @@ var ensureNotificationReadsTable = async () => {
       FOREIGN KEY(user_id) REFERENCES users(id)
     );
   `);
+  await db.exec("CREATE INDEX IF NOT EXISTS idx_notification_reads_user_notification ON notification_reads (user_id, notification_id)");
 };
 var ensureBookingActivityTable = async () => {
   const idDefinition = db.dialect === "postgres" ? "SERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
@@ -2413,9 +2417,12 @@ await ensureNotificationReadsTable();
 await ensureBookingActivityTable();
 await ensureBookingAlternativesTable();
 await ensureTemporaryRoomAllocationsTable();
-var createNotification = async (targetRole, targetName, title, message, targetDepartment = null) => {
+var createNotification = async (targetRole, targetName, title, message, targetDepartment = null, targetUserId = null) => {
   await ensureNotificationsTable();
-  await db.prepare("INSERT INTO notifications (target_role, target_name, target_department, title, message) VALUES (?, ?, ?, ?, ?)").run(targetRole, targetName, targetDepartment, title, message);
+  await db.prepare("INSERT INTO notifications (target_role, target_name, target_user_id, target_department, title, message) VALUES (?, ?, ?, ?, ?, ?)").run(targetRole, targetName, targetUserId, targetDepartment, title, message);
+};
+var createRequesterNotification = async (booking, title, message) => {
+  await createNotification(null, booking?.faculty_name || null, title, message, null, booking?.requester_user_id || null);
 };
 var createBookingActivityLog = async (booking, actor, payload) => {
   await ensureBookingActivityTable();
@@ -2665,12 +2672,12 @@ var backfillNotificationsIfEmpty = async () => {
     const bookingTime = booking.date && booking.start_time && booking.end_time ? `${booking.date} from ${booking.start_time} to ${booking.end_time}` : booking.date || "the selected slot";
     const departmentName = await getDepartmentNameById(booking.department_id);
     if (booking.status === "Pending") {
-      await createNotification(null, booking.faculty_name, "Room request submitted", `${bookingLabel} was submitted for approval for ${bookingTime}.`);
+      await createRequesterNotification(booking, "Room request submitted", `${bookingLabel} was submitted for approval for ${bookingTime}.`);
       await notifyBookingAuthorities(booking, "New room request", `${booking.faculty_name} requested ${bookingLabel} on ${bookingTime}.`);
       continue;
     }
     if (booking.status === "HOD Recommended") {
-      await createNotification(null, booking.faculty_name, "Request recommended", `${bookingLabel} was recommended by HOD for ${bookingTime}.`);
+      await createRequesterNotification(booking, "Request recommended", `${bookingLabel} was recommended by HOD for ${bookingTime}.`);
       await createNotification("Dean (P&M)", null, "Request recommended", `${bookingLabel} was recommended by HOD for ${bookingTime}.`);
       await createNotification("Deputy Dean (P&M)", null, "Request recommended", `${bookingLabel} was recommended by HOD for ${bookingTime}.`);
       if (departmentName) {
@@ -2679,11 +2686,11 @@ var backfillNotificationsIfEmpty = async () => {
       continue;
     }
     if (booking.status === "Approved") {
-      await createNotification(null, booking.faculty_name, "Room booking approved", `${bookingLabel} was approved for ${bookingTime}.`);
+      await createRequesterNotification(booking, "Room booking approved", `${bookingLabel} was approved for ${bookingTime}.`);
       continue;
     }
     if (booking.status === "Rejected" || booking.status === "Postponed") {
-      await createNotification(null, booking.faculty_name, `Request ${booking.status}`, `${bookingLabel} was marked as ${booking.status.toLowerCase()} for ${bookingTime}.`);
+      await createRequesterNotification(booking, `Request ${booking.status}`, `${bookingLabel} was marked as ${booking.status.toLowerCase()} for ${bookingTime}.`);
     }
   }
 };
@@ -2704,6 +2711,11 @@ var getNotificationsForUser = async (user, limit = 20) => {
   await ensureNotificationsTable();
   await ensureNotificationReadsTable();
   const { normalizedRoleAliases, normalizedName, normalizedDepartments } = getNotificationAudienceParams(user);
+  const normalizedRoles = normalizedRoleAliases.map((role) => role.toLowerCase());
+  const rolePlaceholders = normalizedRoles.map(() => "?").join(", ");
+  const departmentPlaceholders = normalizedDepartments.map(() => "?").join(", ");
+  const roleAudienceClause = normalizedRoles.length > 0 ? `LOWER(TRIM(COALESCE(n.target_role, ''))) IN (${rolePlaceholders})
+       AND (n.target_department IS NULL OR n.target_department = ''${normalizedDepartments.length > 0 ? ` OR LOWER(TRIM(n.target_department)) IN (${departmentPlaceholders})` : ""})` : "1 = 0";
   const notifications = await db.prepare(`
     SELECT
       n.*,
@@ -2712,24 +2724,14 @@ var getNotificationsForUser = async (user, limit = 20) => {
     LEFT JOIN notification_reads nr
       ON nr.notification_id = n.id
       AND nr.user_id = ?
-    WHERE (n.target_role IS NULL AND n.target_name IS NULL AND n.target_department IS NULL)
-      OR LOWER(TRIM(COALESCE(n.target_name, ''))) = ?
-      OR n.target_role IS NOT NULL
+    WHERE (n.target_role IS NULL AND n.target_name IS NULL AND n.target_user_id IS NULL AND n.target_department IS NULL)
+      OR n.target_user_id = ?
+      OR (n.target_user_id IS NULL AND LOWER(TRIM(COALESCE(n.target_name, ''))) = ?)
+      OR (${roleAudienceClause})
     ORDER BY n.created_at DESC, n.id DESC
     LIMIT ?
-  `).all(user.id, normalizedName, Math.max(limit * 10, 200));
-  return notifications.filter((notification) => {
-    const targetRole = notification?.target_role?.toString().trim();
-    if (targetRole) {
-      const normalizedTargetRole = normalizeRoleLabel(targetRole);
-      if (!normalizedRoleAliases.includes(normalizedTargetRole) && !normalizedRoleAliases.includes(targetRole)) {
-        return false;
-      }
-    }
-    const targetDepartment = notification?.target_department?.toString().trim().toLowerCase();
-    if (!targetDepartment) return true;
-    return normalizedDepartments.includes(targetDepartment);
-  }).slice(0, limit);
+  `).all(user.id, user.id, normalizedName, ...normalizedRoles, ...normalizedDepartments, limit);
+  return notifications;
 };
 var markAllNotificationsRead = async (user, notificationIds) => {
   await ensureNotificationsTable();
@@ -3463,6 +3465,7 @@ Example response:
 });
 app.get("/api/notifications", authenticate, async (req, res) => {
   try {
+    await refreshTemporaryRoomAllocationStatuses();
     const notifications = await getNotificationsForUser(req.user);
     res.json(notifications);
   } catch (err) {
@@ -3608,6 +3611,7 @@ var localUploadPathExists = async (urlPath) => {
 var activeCameraStreams = /* @__PURE__ */ new Map();
 var recentCameraStreamErrors = /* @__PURE__ */ new Map();
 var CAMERA_STREAM_STALE_AFTER_MS = 15e3;
+var CAMERA_STREAM_READY_SEGMENT_COUNT = 2;
 var ffmpegAvailability = null;
 var getBundledFfmpegPath = () => path2.join(projectRoot, "tools", "ffmpeg", "bin", process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
 var getFfmpegPath = () => {
@@ -3728,17 +3732,17 @@ var rememberCameraStreamError = (key, message) => {
   if (sanitized) recentCameraStreamErrors.set(key, sanitized.slice(-1200));
 };
 var getCameraStreamHealth = async (key, active) => {
-  let playlistReady = false;
+  let playlistExists = false;
   let playlistUpdatedAt = null;
   let latestSegmentUpdatedAt = null;
   let segmentCount = 0;
   if (active) {
     try {
       const playlistStat = await fs2.promises.stat(active.playlistPath);
-      playlistReady = playlistStat.isFile();
+      playlistExists = playlistStat.isFile();
       playlistUpdatedAt = playlistStat.mtimeMs;
     } catch {
-      playlistReady = false;
+      playlistExists = false;
     }
     try {
       const entries = await fs2.promises.readdir(active.directory, { withFileTypes: true });
@@ -3761,6 +3765,7 @@ var getCameraStreamHealth = async (key, active) => {
   }
   const running = !!active && active.exitCode === null && active.exitSignal === null && !active.process.killed;
   const lastUpdateAt = Math.max(playlistUpdatedAt || 0, latestSegmentUpdatedAt || 0) || null;
+  const playlistReady = playlistExists && segmentCount >= CAMERA_STREAM_READY_SEGMENT_COUNT;
   const stale = !!active && playlistReady && running && !!lastUpdateAt && Date.now() - lastUpdateAt > CAMERA_STREAM_STALE_AFTER_MS;
   const lastError = active?.lastError || recentCameraStreamErrors.get(key) || "";
   const exitMessage = !active ? lastError || "Live stream process is not running. Start preview again." : active.exitedAt ? lastError || `FFmpeg stopped. Exit code: ${active.exitCode ?? "-"}, signal: ${active.exitSignal ?? "-"}.` : "";
@@ -3772,6 +3777,7 @@ var getCameraStreamHealth = async (key, active) => {
     exitedAt: active?.exitedAt || null,
     exitCode: active?.exitCode ?? null,
     exitSignal: active?.exitSignal || null,
+    playlistExists,
     playlistReady,
     playlistUrl: playlistReady ? `/api/camera-streams/${key}/index.m3u8` : "",
     playlistUpdatedAt,
@@ -5008,6 +5014,33 @@ var notifyBookingAuthorities = async (booking, title, message) => {
   }
   await createNotification("Dean (P&M)", null, title, message);
   await createNotification("Deputy Dean (P&M)", null, title, message);
+  await createNotification("Administrator", null, title, message);
+  await createNotification("Admin", null, title, message);
+  await createNotification("Master Admin", null, title, message);
+};
+var alertWaitlistedBookingsForFreedSlot = async (releasedBooking) => {
+  if (!releasedBooking?.room_id || !releasedBooking?.date || !releasedBooking?.start_time || !releasedBooking?.end_time) return;
+  const waitlistedBookings = await db.prepare(`
+    SELECT *
+    FROM bookings
+    WHERE status = 'Waitlisted'
+      AND room_id = ?
+      AND date = ?
+      AND id != ?
+      AND NOT (end_time <= ? OR start_time >= ?)
+  `).all(
+    releasedBooking.room_id,
+    releasedBooking.date,
+    releasedBooking.id || 0,
+    releasedBooking.start_time,
+    releasedBooking.end_time
+  );
+  for (const waitlistedBooking of waitlistedBookings) {
+    const title = "Room may now be available";
+    const message = `A previously approved booking for your requested room and time was released. Your waitlisted request can now be reviewed.`;
+    await createRequesterNotification(waitlistedBooking, title, message);
+    await notifyBookingAuthorities(waitlistedBooking, title, message);
+  }
 };
 var getBookingWorkflowItems = async (booking) => {
   if (!booking) return [];
@@ -5076,7 +5109,7 @@ var refreshTemporaryRoomAllocationStatuses = async () => {
             roomIdTo: allocation.room_id ?? null,
             noteText: allocation.allocation_note || null
           });
-          await createNotification(null, relatedBooking.faculty_name, "Temporary allocation started", `${relatedBooking.event_name || "Your request"} now has active temporary room access.`);
+          await createRequesterNotification(relatedBooking, "Temporary allocation started", `${relatedBooking.event_name || "Your request"} now has active temporary room access.`);
         }
         if (nextStatus === "Completed") {
           await createBookingActivityLog(relatedBooking, { name: "System", role: "System" }, {
@@ -5087,7 +5120,7 @@ var refreshTemporaryRoomAllocationStatuses = async () => {
             roomIdTo: allocation.room_id ?? null,
             noteText: allocation.allocation_note || null
           });
-          await createNotification(null, relatedBooking.faculty_name, "Temporary allocation ended", `${relatedBooking.event_name || "Your request"} completed and the temporary room access window has ended.`);
+          await createRequesterNotification(relatedBooking, "Temporary allocation ended", `${relatedBooking.event_name || "Your request"} completed and the temporary room access window has ended.`);
           const temporaryDepartmentName = await getDepartmentNameById(allocation.temporary_department_id);
           const originalDepartmentName = await getDepartmentNameById(allocation.original_department_id);
           if (temporaryDepartmentName) {
@@ -5100,6 +5133,15 @@ var refreshTemporaryRoomAllocationStatuses = async () => {
       }
     }
   }
+};
+var temporaryAllocationStatusTimer = null;
+var startTemporaryAllocationStatusScheduler = () => {
+  if (temporaryAllocationStatusTimer) return;
+  temporaryAllocationStatusTimer = setInterval(() => {
+    void refreshTemporaryRoomAllocationStatuses().catch((error) => {
+      console.error("Temporary allocation status refresh failed:", error);
+    });
+  }, 6e4);
 };
 var syncTemporaryRoomAllocationForBooking = async (booking, actor) => {
   await ensureTemporaryRoomAllocationsTable();
@@ -6070,7 +6112,7 @@ var createCrudRoutes = (tableName, idField = "id") => {
           }
         );
         if (req.body.status === "Pending") {
-          await createNotification(null, req.body.faculty_name, "Room request submitted", `${req.body.event_name || "Your room request"} was submitted for approval.`);
+          await createRequesterNotification(req.body, "Room request submitted", `${req.body.event_name || "Your room request"} was submitted for approval.`);
           await notifyBookingAuthorities(req.body, "New room request", message);
           const competingRequests = await getCompetingOpenBookingRequests(req.body, info.lastInsertRowid);
           if (competingRequests.length > 0) {
@@ -6081,7 +6123,7 @@ var createCrudRoutes = (tableName, idField = "id") => {
             );
           }
         } else {
-          await createNotification(null, req.body.faculty_name, "Room booking approved", `${req.body.event_name || "Your room request"} is approved.`);
+          await createRequesterNotification(req.body, "Room booking approved", `${req.body.event_name || "Your room request"} is approved.`);
           await notifyBookingAuthorities(req.body, "Room booking approved", `${req.body.event_name || "A room request"} was approved directly.`);
         }
         await syncTemporaryRoomAllocationForBooking({ id: info.lastInsertRowid, ...req.body }, { name: req.user?.name || null, role: req.user?.role || null });
@@ -6346,52 +6388,61 @@ var createCrudRoutes = (tableName, idField = "id") => {
         await syncUserDepartmentAssignments(req.params.id, userAssignmentPayload);
       }
       if (tableName === "bookings") {
-        const updatedBooking = { ...existingItem, ...req.body, id: existingItem.id };
+        const updatedBooking2 = { ...existingItem, ...req.body, id: existingItem.id };
         const actor = { name: req.user?.name || null, role: req.user?.role || null };
-        if (existingItem.room_id?.toString?.() !== updatedBooking.room_id?.toString?.()) {
-          await createBookingActivityLog(updatedBooking, actor, {
+        if (existingItem.room_id?.toString?.() !== updatedBooking2.room_id?.toString?.()) {
+          await createBookingActivityLog(updatedBooking2, actor, {
             actionType: "room_assigned",
-            title: updatedBooking.room_id ? "Room assigned" : "Room cleared",
-            message: updatedBooking.room_id ? `${actor.name || "A user"} assigned a room to ${existingItem.event_name || "this request"}.` : `${actor.name || "A user"} cleared the assigned room from ${existingItem.event_name || "this request"}.`,
+            title: updatedBooking2.room_id ? "Room assigned" : "Room cleared",
+            message: updatedBooking2.room_id ? `${actor.name || "A user"} assigned a room to ${existingItem.event_name || "this request"}.` : `${actor.name || "A user"} cleared the assigned room from ${existingItem.event_name || "this request"}.`,
             roomIdFrom: existingItem.room_id ?? null,
-            roomIdTo: updatedBooking.room_id ?? null,
+            roomIdTo: updatedBooking2.room_id ?? null,
             noteText: req.body.allocation_note || null
           });
+          if (updatedBooking2.room_id) {
+            const title = "Room assigned";
+            const message = `${actor.name || "A planner"} assigned a room to ${updatedBooking2.event_name || "your request"}.`;
+            await createRequesterNotification(updatedBooking2, title, message);
+            await notifyBookingAuthorities(updatedBooking2, title, message);
+          }
         }
-        if (existingItem.status !== updatedBooking.status) {
-          await createBookingActivityLog(updatedBooking, actor, {
+        if (existingItem.status !== updatedBooking2.status) {
+          await createBookingActivityLog(updatedBooking2, actor, {
             actionType: "status_changed",
-            title: `Status changed to ${updatedBooking.status}`,
-            message: `${actor.name || "A user"} changed the status from ${existingItem.status || "Pending"} to ${updatedBooking.status || "Pending"}.`,
+            title: `Status changed to ${updatedBooking2.status}`,
+            message: `${actor.name || "A user"} changed the status from ${existingItem.status || "Pending"} to ${updatedBooking2.status || "Pending"}.`,
             statusFrom: existingItem.status ?? null,
-            statusTo: updatedBooking.status ?? null,
-            roomIdTo: updatedBooking.room_id ?? null,
+            statusTo: updatedBooking2.status ?? null,
+            roomIdTo: updatedBooking2.room_id ?? null,
             noteText: req.body.status_remark || null
           });
         } else if (req.body.status_remark && req.body.status_remark !== existingItem.status_remark) {
-          await createBookingActivityLog(updatedBooking, actor, {
+          await createBookingActivityLog(updatedBooking2, actor, {
             actionType: "status_note_updated",
             title: "Decision remark updated",
             message: `${actor.name || "A user"} updated the decision remark.`,
-            statusTo: updatedBooking.status ?? null,
+            statusTo: updatedBooking2.status ?? null,
             noteText: req.body.status_remark
           });
         } else if (req.body.allocation_note && req.body.allocation_note !== existingItem.allocation_note) {
-          await createBookingActivityLog(updatedBooking, actor, {
+          await createBookingActivityLog(updatedBooking2, actor, {
             actionType: "allocation_note_updated",
             title: "Allocation note updated",
             message: `${actor.name || "A user"} updated the allocation note.`,
-            roomIdTo: updatedBooking.room_id ?? null,
+            roomIdTo: updatedBooking2.room_id ?? null,
             noteText: req.body.allocation_note
           });
         }
-        await syncTemporaryRoomAllocationForBooking(updatedBooking, actor);
+        await syncTemporaryRoomAllocationForBooking(updatedBooking2, actor);
+        if (existingItem.status === "Approved" && ["Rejected", "Postponed"].includes(updatedBooking2.status)) {
+          await alertWaitlistedBookingsForFreedSlot(existingItem);
+        }
       }
       if (tableName === "bookings" && req.body.status) {
         const title = req.body.status === "HOD Recommended" ? "Request recommended" : `Request ${req.body.status}`;
         const actor = req.user.name;
         const message = `${actor} updated ${existingItem.event_name || "a room request"} to ${req.body.status}.`;
-        await createNotification(null, existingItem.faculty_name, title, message);
+        await createRequesterNotification(updatedBooking, title, message);
         if (req.body.status === "HOD Recommended") {
           await createNotification("Dean (P&M)", null, title, message);
           await createNotification("Deputy Dean (P&M)", null, title, message);
@@ -6492,8 +6543,11 @@ var createCrudRoutes = (tableName, idField = "id") => {
           roomIdFrom: existingItem.room_id ?? null,
           noteText: existingItem.status_remark || existingItem.allocation_note || null
         });
-        await createNotification(null, existingItem.faculty_name, title, message);
+        await createRequesterNotification(existingItem, title, message);
         await notifyBookingAuthorities(existingItem, title, message);
+        if (existingItem.status === "Approved") {
+          await alertWaitlistedBookingsForFreedSlot(existingItem);
+        }
       }
       bustServerCache(tableName);
       res.json({ success: true });
@@ -7029,7 +7083,7 @@ app.post("/api/bookings/:id/alternatives", authenticate, async (req, res) => {
       statusTo: "Awaiting Alternative Response",
       noteText: suggestionPayload.suggestionNote || null
     });
-    await createNotification(null, booking.faculty_name, "Alternative proposal shared", `${booking.event_name || "Your request"} has an alternative arrangement for your response.`);
+    await createRequesterNotification(booking, "Alternative proposal shared", `${booking.event_name || "Your request"} has an alternative arrangement for your response.`);
     await notifyBookingAuthorities(booking, "Alternative proposal shared", `${actor.name || "A planner"} shared an alternative arrangement for ${booking.event_name || "this request"}.`);
     const createdAlternative = await db.prepare("SELECT * FROM booking_alternatives WHERE id = ?").get(alternativeInfo.lastInsertRowid);
     res.json(sanitizeBookingAlternative(createdAlternative, true));
@@ -7114,7 +7168,7 @@ app.post("/api/bookings/:id/alternatives/:alternativeId/respond", authenticate, 
         noteText: responseNote || null
       });
       await notifyBookingAuthorities(booking, "Alternative accepted", `${actor.name || "The requester"} accepted an alternative for ${booking.event_name || "this request"}.`);
-      await createNotification(null, booking.faculty_name, "Alternative accepted", `${booking.event_name || "Your request"} was updated with the accepted alternative and is back under review.`);
+      await createRequesterNotification(booking, "Alternative accepted", `${booking.event_name || "Your request"} was updated with the accepted alternative and is back under review.`);
     } else {
       for (const item of workflowItems) {
         await db.prepare(`
@@ -7132,7 +7186,7 @@ app.post("/api/bookings/:id/alternatives/:alternativeId/respond", authenticate, 
         noteText: responseNote || null
       });
       await notifyBookingAuthorities(booking, "Alternative declined", `${actor.name || "The requester"} declined an alternative for ${booking.event_name || "this request"}.`);
-      await createNotification(null, booking.faculty_name, "Alternative declined", `${booking.event_name || "Your request"} remains without a suitable room after declining the suggested option.`);
+      await createRequesterNotification(booking, "Alternative declined", `${booking.event_name || "Your request"} remains without a suitable room after declining the suggested option.`);
     }
     res.json({ success: true });
   } catch (err) {
@@ -7205,7 +7259,7 @@ app.post("/api/bookings/:id/revise", authenticate, async (req, res) => {
       noteText: revisedNote || null
     });
     await notifyBookingAuthorities(booking, "Request revised", `${actor.name || "The requester"} revised ${booking.event_name || "this request"} and sent it back for review.`);
-    await createNotification(null, booking.faculty_name, "Request revised", `${booking.event_name || "Your request"} was updated and returned for review.`);
+    await createRequesterNotification(booking, "Request revised", `${booking.event_name || "Your request"} was updated and returned for review.`);
     res.json({ success: true });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -8376,6 +8430,7 @@ app.get("/api/health/heal", authenticate, async (req, res) => {
   }
 });
 async function startServer() {
+  startTemporaryAllocationStatusScheduler();
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({

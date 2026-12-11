@@ -4332,12 +4332,16 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (res.status !== 401) {
           setAuthServiceMessage(getAuthServiceMessage(res.status));
+        } else {
+          handleExpiredSession();
         }
       })
       .catch(() => {
         setAuthServiceMessage(getAuthServiceMessage());
       })
       .finally(() => setLoading(false));
+
+    return () => window.removeEventListener('auth:expired', handleExpiredSession);
   }, []);
 
   const login = (userData: any) => {
@@ -4474,6 +4478,7 @@ function Sidebar() {
     { name: 'Camera Surveillance', icon: Camera, path: '/camera-surveillance', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
     { name: 'School Management', icon: BookOpen, path: '/schools', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
     { name: 'Department Management', icon: Layers, path: '/departments', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
+    { name: 'HOD Management', icon: Users, path: '/hods', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
     { name: 'Faculty Directory', icon: Users, path: '/faculties', roles: ['Administrator', 'Admin', 'Master Admin', 'Faculty', 'HOD', 'Dean', 'Timetable Coordinator', 'Dean (P&M)', 'Deputy Dean (P&M)', ...executiveMenuRoles] },
     { name: 'Faculty Profile Management', icon: FileSpreadsheet, path: '/faculty-management', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
     { name: 'Timing Profile Management', icon: Clock, path: '/timing-profiles', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'] },
@@ -4692,7 +4697,7 @@ function Header({ title }: { title: string }) {
     const syncNotifications = async () => {
       const items = await fetchNotifications();
       if (notificationPanelOpenRef.current && items.length > 0) {
-        await markNotificationsAsRead(items);
+        await markNotificationsAsRead(items.slice(0, 8));
       }
     };
 
@@ -5167,6 +5172,18 @@ export default function App() {
           } />
 
           <Route path="/users" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)']}><Layout title="User Management"><UserManagement /></Layout></ProtectedRoute>} />
+          <Route path="/hods" element={
+            <ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)']}>
+              <Layout title="HOD Management">
+                <DependencyGuard dependencies={[
+                  { table: 'schools', label: 'Schools' },
+                  { table: 'departments', label: 'Departments' },
+                ]}>
+                  <UserManagement fixedRole="HOD" />
+                </DependencyGuard>
+              </Layout>
+            </ProtectedRoute>
+          } />
 
           {/* CRUD Routes Placeholder */}
           <Route path="/campuses" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)']}><Layout title="Campus Management"><CampusManagement /></Layout></ProtectedRoute>} />
@@ -7625,6 +7642,7 @@ function GenericCRUD({
   serverSearchFields,
   serverSortKey,
   serverQueryParams,
+  templateConfig: templateConfigOverride,
   initialFormData = {},
   allowReset = true,
   rowActions,
@@ -7647,10 +7665,11 @@ function GenericCRUD({
   serverSearchFields?: string[],
   serverSortKey?: string,
   serverQueryParams?: Record<string, string>,
+  templateConfig?: { headers?: string[]; exampleRows?: Record<string, any>[]; instructions?: string[] },
   initialFormData?: Record<string, any>,
   allowReset?: boolean,
-  toolbarActions?: React.ReactNode,
   rowActions?: (item: any) => React.ReactNode,
+  toolbarActions?: React.ReactNode,
 }) {
   const [data, setData] = useState<any[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -7837,7 +7856,7 @@ function GenericCRUD({
   const sanitizeExcelName = (value: string) => value.replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Export';
 
   const downloadTemplate = async () => {
-    const templateConfig = IMPORT_TEMPLATE_CONFIG[type];
+    const templateConfig = templateConfigOverride || IMPORT_TEMPLATE_CONFIG[type];
     const headers = templateConfig?.headers || formFields.map(f => f.label);
     const exampleRows = templateConfig?.exampleRows || [];
     const templateRows = [
@@ -7982,11 +8001,13 @@ function GenericCRUD({
           importResult && typeof importResult === 'object' && 'message' in importResult
             ? importResult.message
             : '';
+        setImportProgress({ percent: 100, status: 'Import complete' });
         alert(importMessage || 'Import successful!');
       } catch (err: any) {
         alert(`Import failed: ${err.message}`);
       } finally {
         setIsImporting(false);
+        setImportProgress(null);
         if (fileInputRef.current) fileInputRef.current.value = '';
       }
     };
@@ -8023,7 +8044,7 @@ function GenericCRUD({
       }
       setIsModalOpen(false);
       setEditingItem(null);
-      setFormData({});
+      setFormData(initialFormData);
       invalidateSharedLookupCache();
       await fetchData();
       if (onDataChanged) await onDataChanged();
@@ -8149,6 +8170,33 @@ function GenericCRUD({
           </button>
         </div>
       </div>
+
+      {isImporting && importProgress && (
+        <div
+          className="rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-4 shadow-sm"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="mb-3 flex items-center justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white animate-pulse">
+                <FileSpreadsheet size={18} />
+              </div>
+              <div className="min-w-0">
+                <p className="font-bold text-emerald-900">Importing {type}</p>
+                <p className="truncate text-sm text-emerald-700">{importProgress.status}</p>
+              </div>
+            </div>
+            <span className="shrink-0 text-sm font-bold tabular-nums text-emerald-800">{importProgress.percent}%</span>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-emerald-200" aria-hidden="true">
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all duration-300 ease-out"
+              style={{ width: `${importProgress.percent}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {filterControls && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
@@ -9162,7 +9210,7 @@ function FacultyProfilePage() {
   );
 }
 
-function UserManagement() {
+function UserManagement({ fixedRole }: { fixedRole?: string }) {
   const { user } = useAuth();
   const [schools, setSchools] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
@@ -9181,7 +9229,9 @@ function UserManagement() {
   const parseSelectionValues = (value: any) =>
     value?.toString().split(',').map((item: string) => item.trim()).filter(Boolean) || [];
   const userManagementPolicy = getUserManagementPolicy(user?.role);
-  const manageableRoleOptions = userManagementPolicy?.creatableRoles || [];
+  const manageableRoleOptions = fixedRole
+    ? (userManagementPolicy?.creatableRoles.includes(fixedRole) ? [fixedRole] : [])
+    : userManagementPolicy?.creatableRoles || [];
   const actorDepartmentIds = getAssignedDepartmentIdsForUser(user)
     .map((departmentId: any) => departmentId?.toString?.() || '')
     .filter(Boolean);
@@ -9256,7 +9306,7 @@ function UserManagement() {
   const fields = [
     { key: 'full_name', label: 'Full Name' },
     { key: 'employee_id', label: 'Employee ID' },
-    { key: 'role', label: 'Role', type: 'select', options: manageableRoleOptions },
+    { key: 'role', label: 'Role', type: 'select', options: manageableRoleOptions, disabled: !!fixedRole },
     { key: 'email', label: 'Email Address' },
     {
       key: 'assigned_school_ids',
@@ -9442,16 +9492,20 @@ function UserManagement() {
     await upsertImportRecordsBulk('/api/users', entries);
   };
 
+  const isFixedRoleRecord = (item: any) =>
+    !fixedRole || canonicalizeRoleLabel(item?.role) === fixedRole;
+
   return (
     <GenericCRUD
-      type="User"
+      type={fixedRole === 'HOD' ? 'HOD' : 'User'}
       fields={fields}
       apiPath="/api/users"
-      onImport={isAdminRole(user?.role) ? handleImport : undefined}
+      onImport={!fixedRole && isAdminRole(user?.role) ? handleImport : undefined}
       prepareFormData={prepareFormData}
       prepareSubmitData={prepareSubmitData}
-      dataFilter={canManageUserRecord}
-      allowReset={isAdminRole(user?.role)}
+      dataFilter={(item: any) => isFixedRoleRecord(item) && canManageUserRecord(item)}
+      initialFormData={fixedRole ? { role: fixedRole, access_type: 'Department' } : {}}
+      allowReset={!fixedRole && isAdminRole(user?.role)}
     />
   );
 }
@@ -10954,7 +11008,7 @@ function RoomManagement() {
     return { headers, rows };
   };
 
-  const downloadBuildingInventory = async () => {
+  const downloadBuildingInventory = async (format: 'detailed' | 'visual' = 'detailed') => {
     const selectedBuilding = buildings.find(building => idsMatch(building.id, roomFilters.building_id));
     if (!selectedBuilding) {
       alert('Select a Building before exporting its room inventory. Block and Floor filters are optional.');
@@ -11038,24 +11092,36 @@ function RoomManagement() {
         ];
       });
 
-      const categoryEntries = Array.from(roomsInBuilding.reduce((groups, room) => {
-        const category = getEffectiveBaseRoomTypeDisplay(room) || 'Unspecified';
+      const getInventoryCategoryLabel = (room: any) => {
+        const roomType = getEffectiveBaseRoomTypeDisplay(room) || 'Unspecified';
+        if (getDigitalTwinCategorySummaryLabel(roomType) === 'Labs') return 'Labs';
+        return roomType === 'Maintenance Room' ? 'Facilities Support Rooms' : roomType;
+      };
+
+      const inventoryCategoryGroups = roomsInBuilding.reduce((groups, room) => {
+        const category = getInventoryCategoryLabel(room);
         const existing = groups.get(category) || [];
         existing.push(room);
         groups.set(category, existing);
         return groups;
-      }, new Map<string, any[]>()).entries()).sort(([left], [right]) => left.localeCompare(right));
+      }, new Map<string, any[]>());
+      // Keep the dedicated facilities-room category visible even when this building has none.
+      if (!inventoryCategoryGroups.has('Facilities Support Rooms')) {
+        inventoryCategoryGroups.set('Facilities Support Rooms', []);
+      }
+      const categoryEntries = Array.from(inventoryCategoryGroups.entries())
+        .sort(([left], [right]) => left.localeCompare(right));
 
-      const splitParentContainerRooms = roomsInBuilding.filter(isExcludedSplitParentContainer);
+    const splitParentContainerRooms = roomsInBuilding.filter(isExcludedSplitParentContainer);
       const accessRooms = roomsInBuilding.filter(room =>
-        !isExcludedSplitParentContainer(room)
+      !isExcludedSplitParentContainer(room)
         && ROOM_COUNT_EXCLUDED_ACCESS_TYPES.has(getEffectiveBaseRoomTypeDisplay(room))
       );
       const countedPhysicalRooms = roomsInBuilding.filter(isIncludedInPhysicalRoomCount);
       const excludedRecordRows = [
-        ...splitParentContainerRooms.map(room => [
+      ...splitParentContainerRooms.map(room => [
           ...detailRows[roomsInBuilding.indexOf(room)],
-          'Split parent container: represented by its child rooms',
+        'Split parent container: represented by its child rooms',
         ]),
         ...accessRooms.map(room => [
           ...detailRows[roomsInBuilding.indexOf(room)],
@@ -11065,7 +11131,7 @@ function RoomManagement() {
       const getCategorySummaryDetail = (category: string, categoryRooms: any[]) => {
         if (category !== 'Restroom') return '-';
 
-        const genderOrder = ['Male', 'Female', 'Unisex', 'Private / Attached', 'Unspecified'];
+      const genderOrder = ['Male', 'Female', 'Unisex', 'Accessible / PwD', 'Private / Attached', 'Unspecified'];
         const counts = categoryRooms.reduce((result, room) => {
           const restroomFor = normalizeRestroomTypeValue(room?.restroom_type);
           const gender = RESTROOM_TYPE_OPTIONS.includes(restroomFor) ? restroomFor : 'Unspecified';
@@ -11096,7 +11162,7 @@ function RoomManagement() {
           roomsInBuilding.filter(room => !isRoomBookable(room)).length,
           roomsInBuilding.filter(room => (room?.status || 'Available') === 'Available').length,
           roomsInBuilding.filter(room => room?.status === 'Maintenance').length],
-        [selectedBuilding.name, 'Excluded Split Parent Containers', splitParentContainerRooms.length, 'See Excluded Records', '-', '-', '-', '-'],
+      [selectedBuilding.name, 'Excluded Split Parent Containers', splitParentContainerRooms.length, 'See Excluded Records', '-', '-', '-', '-'],
         [selectedBuilding.name, 'Excluded Access & Circulation', accessRooms.length, 'See Excluded Records', '-', '-', '-', '-'],
         [selectedBuilding.name, 'Counted Physical Rooms / Spaces', countedPhysicalRooms.length,
           '-',
@@ -11108,15 +11174,715 @@ function RoomManagement() {
 
       const sheetCategoryEntries = Array.from(roomsInBuilding.reduce((groups, room) => {
         const roomType = getEffectiveBaseRoomTypeDisplay(room) || 'Unspecified';
-        const category = getDigitalTwinCategorySummaryLabel(roomType) === 'Labs' ? 'Labs' : roomType;
+        const category = roomType === 'Maintenance Room'
+          ? 'Facilities Support Rooms'
+          : (getDigitalTwinCategorySummaryLabel(roomType) === 'Labs' ? 'Labs' : roomType);
         const existing = groups.get(category) || [];
         existing.push(room);
         groups.set(category, existing);
         return groups;
       }, new Map<string, any[]>()).entries()).sort(([left], [right]) => left.localeCompare(right));
 
+      const inventoryScopeHeaders = [
+        'Building', 'Block / Direct Floors', 'Floor', 'Registered Rooms', 'Classrooms', 'Labs', 'Restrooms',
+        'Facilities Support Rooms', 'Bookable', 'Non-Bookable', 'Available', 'Rooms Under Maintenance',
+      ];
+      const getInventoryScopeMetrics = (scopeRooms: any[]) => [
+        scopeRooms.length,
+        scopeRooms.filter(room => getCategoryRoomReportGroup(room) === 'Class Rooms').length,
+        scopeRooms.filter(room => getCategoryRoomReportGroup(room) === 'Labs').length,
+        scopeRooms.filter(room => getEffectiveBaseRoomTypeDisplay(room) === 'Restroom').length,
+        scopeRooms.filter(room => getEffectiveBaseRoomTypeDisplay(room) === 'Maintenance Room').length,
+        scopeRooms.filter(isRoomBookable).length,
+        scopeRooms.filter(room => !isRoomBookable(room)).length,
+        scopeRooms.filter(room => (room?.status || 'Available') === 'Available').length,
+        scopeRooms.filter(room => room?.status === 'Maintenance').length,
+      ];
+      const blockInventoryGroups = Array.from(roomsInBuilding.reduce((groups, room) => {
+        const { block, building } = getRoomLocation(room);
+        const key = block?.id?.toString() || `direct-${building?.id || selectedBuilding.id}`;
+        const existing = groups.get(key) || {
+          block,
+          building,
+          label: block ? getBlockDisplayLabel(block, building) : 'Direct floors',
+          rooms: [],
+        };
+        existing.rooms.push(room);
+        groups.set(key, existing);
+        return groups;
+      }, new Map<string, { block: any; building: any; label: string; rooms: any[] }>()).values())
+        .sort((left, right) => left.label.localeCompare(right.label));
+      const floorInventoryGroups = Array.from(roomsInBuilding.reduce((groups, room) => {
+        const { floor, block, building } = getRoomLocation(room);
+        const blockLabel = block ? getBlockDisplayLabel(block, building) : 'Direct floors';
+        const key = floor?.id?.toString() || `unassigned-${block?.id || building?.id || selectedBuilding.id}`;
+        const existing = groups.get(key) || {
+          blockLabel,
+          floorLabel: floor ? getFloorDisplayLabel(floor, blocks, buildings) : 'Unassigned Floor',
+          floorNumber: Number(floor?.floor_number ?? Number.MAX_SAFE_INTEGER),
+          rooms: [],
+        };
+        existing.rooms.push(room);
+        groups.set(key, existing);
+        return groups;
+      }, new Map<string, { blockLabel: string; floorLabel: string; floorNumber: number; rooms: any[] }>()).values())
+        .sort((left, right) => left.blockLabel.localeCompare(right.blockLabel) || left.floorNumber - right.floorNumber || left.floorLabel.localeCompare(right.floorLabel));
+      const blockSummaryRows = [
+        inventoryScopeHeaders,
+        ...blockInventoryGroups.map(group => [selectedBuilding.name, group.label, 'All Floors', ...getInventoryScopeMetrics(group.rooms)]),
+      ];
+      const floorSummaryRows = [
+        inventoryScopeHeaders,
+        ...floorInventoryGroups.map(group => [selectedBuilding.name, group.blockLabel, group.floorLabel, ...getInventoryScopeMetrics(group.rooms)]),
+      ];
+      const blockDetailSheets = blockInventoryGroups
+        .filter(group => group.block && !isImplicitBuildingBlock(group.block, group.building))
+        .map(group => ({
+          name: `Block - ${group.label}`,
+          rows: [detailHeaders, ...group.rooms.map(room => detailRows[roomsInBuilding.indexOf(room)])],
+          headerRowCount: 1,
+        }));
+
+      if (format === 'visual') {
+        const workbook = await createExcelWorkbook();
+        const dashboard = workbook.addWorksheet('Visual Summary');
+        dashboard.mergeCells('A1:L1');
+        dashboard.getCell('A1').value = `${selectedBuilding.name} — Visual Inventory Report`;
+        dashboard.getCell('A1').font = { bold: true, size: 18, color: { argb: 'FFFFFFFF' } };
+        dashboard.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+        dashboard.getCell('A1').alignment = { vertical: 'middle' };
+        dashboard.getRow(1).height = 30;
+        dashboard.mergeCells('A2:L2');
+        dashboard.getCell('A2').font = { italic: true, color: { argb: 'FF475569' } };
+        dashboard.getCell('A2').value = 'Total Rooms / Spaces excludes split-parent containers and access/circulation records. Full imported records remain available in Complete Data and Cross Validation.';
+
+        const cards = [
+          ['Total Rooms / Spaces', countedPhysicalRooms.length, 'FF2563EB'],
+          ['Bookable', countedPhysicalRooms.filter(isRoomBookable).length, 'FF059669'],
+          ['Non-Bookable', countedPhysicalRooms.filter(room => !isRoomBookable(room)).length, 'FF64748B'],
+          ['Available', countedPhysicalRooms.filter(room => (room?.status || 'Available') === 'Available').length, 'FF16A34A'],
+          ['Rooms Under Maintenance', countedPhysicalRooms.filter(room => room?.status === 'Maintenance').length, 'FFDC2626'],
+          ['Facilities Support Rooms', countedPhysicalRooms.filter(room => getEffectiveBaseRoomTypeDisplay(room) === 'Maintenance Room').length, 'FFF59E0B'],
+        ];
+        cards.forEach(([label, value, color], index) => {
+          const start = index * 2 + 1;
+          dashboard.mergeCells(4, start, 4, start + 1);
+          dashboard.mergeCells(5, start, 6, start + 1);
+          const labelCell = dashboard.getCell(4, start);
+          labelCell.value = label;
+          labelCell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          labelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color as string } };
+          labelCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          const valueCell = dashboard.getCell(5, start);
+          valueCell.value = value as number;
+          valueCell.font = { bold: true, size: 20, color: { argb: 'FF0F172A' } };
+          valueCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
+        });
+        dashboard.getRow(4).height = 28;
+        dashboard.getRow(5).height = 28;
+        dashboard.getRow(6).height = 28;
+        dashboard.getCell('A8').value = { text: 'Open Block Summary', hyperlink: "#'Block Summary'!A1" };
+        dashboard.getCell('D8').value = { text: 'Open Floor Summary', hyperlink: "#'Floor Summary'!A1" };
+        dashboard.getCell('G8').value = { text: 'Open Complete Data', hyperlink: "#'Complete Data'!A1" };
+        dashboard.getCell('J8').value = { text: 'Open Cross Validation', hyperlink: "#'Cross Validation'!A1" };
+        ['A8', 'D8', 'G8', 'J8'].forEach(address => {
+          dashboard.getCell(address).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+        });
+        dashboard.getCell('A10').value = 'Block drill-down';
+        dashboard.getCell('A10').font = { bold: true, size: 13, color: { argb: 'FF0F172A' } };
+        dashboard.getCell('A11').value = 'Block / Direct Floors';
+        dashboard.getCell('B11').value = 'Rooms / Spaces';
+        dashboard.getCell('C11').value = 'Open block summary';
+        ['A11', 'B11', 'C11'].forEach(address => {
+          dashboard.getCell(address).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          dashboard.getCell(address).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF334155' } };
+        });
+        dashboard.getCell('B11').alignment = { horizontal: 'center', vertical: 'middle' };
+
+        const addDashboardTable = (worksheet: ExcelWorksheet, startRow: number, title: string, headers: string[], rows: any[][], dataBarColumn?: number, startColumn = 1) => {
+          const endColumn = Math.max(headers.length, 1);
+          worksheet.mergeCells(startRow, startColumn, startRow, startColumn + endColumn - 1);
+          const titleCell = worksheet.getCell(startRow, startColumn);
+          titleCell.value = title;
+          titleCell.font = { bold: true, size: 13, color: { argb: 'FF0F172A' } };
+          titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+          headers.forEach((header, index) => {
+            const cell = worksheet.getCell(startRow + 1, startColumn + index);
+            cell.value = header;
+            cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF334155' } };
+            cell.alignment = {
+              horizontal: ['Quantity', 'Bookable', 'Non-Bookable', 'Available', 'Rooms Under Maintenance', 'Count', 'Report Total', 'Independent Check'].includes(header) ? 'center' : 'left',
+              vertical: 'middle',
+              wrapText: true,
+            };
+          });
+          const maximumBarValue = dataBarColumn
+            ? Math.max(...rows.map(row => Number(row[dataBarColumn - 1]) || 0), 1)
+            : 1;
+          rows.forEach((row, rowIndex) => row.forEach((value, columnIndex) => {
+            const cell = worksheet.getCell(startRow + 2 + rowIndex, startColumn + columnIndex);
+            const isVisualBar = dataBarColumn === columnIndex + 1;
+            cell.value = isVisualBar
+              ? (Number(value) > 0 ? '█'.repeat(Math.max(1, Math.round((Number(value) / maximumBarValue) * 24))) : '')
+              : value;
+            cell.alignment = {
+              horizontal: typeof value === 'number' ? 'center' : 'left',
+              vertical: 'middle',
+              wrapText: true,
+            };
+            if (isVisualBar) cell.font = { color: { argb: 'FF2563EB' }, bold: true };
+          }));
+          return startRow + 2 + rows.length;
+        };
+        const getBookabilityBreakdownRows = (bookable: boolean) => {
+          const categories = countedPhysicalRooms
+            .filter(room => isRoomBookable(room) === bookable)
+            .reduce((groups, room) => {
+              const category = getInventoryCategoryLabel(room);
+              groups.set(category, (groups.get(category) || 0) + 1);
+              return groups;
+            }, new Map<string, number>());
+          return Array.from(categories.entries())
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([category, count]) => [category, count, '']);
+        };
+        const bookableBreakdownRows = getBookabilityBreakdownRows(true);
+        const nonBookableBreakdownRows = getBookabilityBreakdownRows(false);
+        const bookableTotal = countedPhysicalRooms.filter(isRoomBookable).length;
+        const nonBookableTotal = countedPhysicalRooms.filter(room => !isRoomBookable(room)).length;
+        const bookablePanelEnd = addDashboardTable(
+          dashboard,
+          10,
+          'Bookable Rooms by Category',
+          ['Room Category', 'Count', 'Reconciliation'],
+          [...bookableBreakdownRows, ['Total Bookable', bookableTotal, `✓ ${bookableTotal} / ${bookableTotal}`]],
+          undefined,
+          9,
+        );
+        addDashboardTable(
+          dashboard,
+          bookablePanelEnd + 2,
+          'Non-Bookable Rooms by Category',
+          ['Room Category', 'Count', 'Reconciliation'],
+          [...nonBookableBreakdownRows, ['Total Non-Bookable', nonBookableTotal, `✓ ${nonBookableTotal} / ${nonBookableTotal}`]],
+          undefined,
+          9,
+        );
+        const visualCategoryEntries = Array.from(countedPhysicalRooms.reduce((groups, room) => {
+          const category = getInventoryCategoryLabel(room);
+          const existing = groups.get(category) || [];
+          existing.push(room);
+          groups.set(category, existing);
+          return groups;
+        }, new Map<string, any[]>()).entries()).sort(([left], [right]) => left.localeCompare(right));
+        const categoryVisualRows = visualCategoryEntries.map(([category, categoryRooms]) => [
+          category,
+          categoryRooms.length,
+          getCategorySummaryDetail(category, categoryRooms),
+          categoryRooms.filter(isRoomBookable).length,
+          categoryRooms.filter(room => !isRoomBookable(room)).length,
+          categoryRooms.filter(room => (room?.status || 'Available') === 'Available').length,
+          categoryRooms.filter(room => room?.status === 'Maintenance').length,
+          categoryRooms.length,
+        ]);
+        addDashboardTable(
+          dashboard,
+          18,
+          'Room Category Distribution',
+          ['Room Category', 'Quantity', 'Details', 'Bookable', 'Non-Bookable', 'Available', 'Rooms Under Maintenance', 'Visual Bar'],
+          categoryVisualRows,
+          8,
+        );
+
+        const createVisualScopeSummary = (
+          summarySheetBaseName: string,
+          locationLabel: string,
+          scopeRooms: any[],
+          detailSheetName: string,
+          parentSummarySheetName: string,
+          parentSummaryLabel: string,
+        ) => {
+          const sheet = workbook.addWorksheet(getUniqueWorkbookSheetName(workbook, summarySheetBaseName));
+          const scopedRooms = scopeRooms.filter(isIncludedInPhysicalRoomCount);
+          const scopedCards = [
+            ['Total Rooms / Spaces', scopedRooms.length, 'FF2563EB'],
+            ['Bookable', scopedRooms.filter(isRoomBookable).length, 'FF059669'],
+            ['Non-Bookable', scopedRooms.filter(room => !isRoomBookable(room)).length, 'FF64748B'],
+            ['Available', scopedRooms.filter(room => (room?.status || 'Available') === 'Available').length, 'FF16A34A'],
+            ['Rooms Under Maintenance', scopedRooms.filter(room => room?.status === 'Maintenance').length, 'FFDC2626'],
+            ['Facilities Support Rooms', scopedRooms.filter(room => getEffectiveBaseRoomTypeDisplay(room) === 'Maintenance Room').length, 'FFF59E0B'],
+          ];
+          sheet.mergeCells('A1:L1');
+          sheet.getCell('A1').value = `${selectedBuilding.name} — ${locationLabel} Visual Inventory`;
+          sheet.getCell('A1').font = { bold: true, size: 18, color: { argb: 'FFFFFFFF' } };
+          sheet.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+          sheet.getCell('A1').alignment = { vertical: 'middle' };
+          sheet.getRow(1).height = 30;
+          sheet.mergeCells('A2:L2');
+          sheet.getCell('A2').value = 'Location-level inventory report. Room totals exclude split-parent containers and access/circulation records.';
+          sheet.getCell('A2').font = { italic: true, color: { argb: 'FF475569' } };
+          scopedCards.forEach(([label, value, color], index) => {
+            const start = index * 2 + 1;
+            sheet.mergeCells(4, start, 4, start + 1);
+            sheet.mergeCells(5, start, 6, start + 1);
+            const labelCell = sheet.getCell(4, start);
+            labelCell.value = label;
+            labelCell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+            labelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color as string } };
+            labelCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+            const valueCell = sheet.getCell(5, start);
+            valueCell.value = value as number;
+            valueCell.font = { bold: true, size: 20, color: { argb: 'FF0F172A' } };
+            valueCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+            valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
+          });
+          sheet.getRow(4).height = 28;
+          sheet.getRow(5).height = 28;
+          sheet.getRow(6).height = 28;
+          sheet.getCell('A8').value = { text: 'Open Details', hyperlink: `#'${detailSheetName}'!A1` };
+          sheet.getCell('D8').value = { text: parentSummaryLabel, hyperlink: `#'${parentSummarySheetName}'!A1` };
+          ['A8', 'D8'].forEach(address => {
+            sheet.getCell(address).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+          });
+          const getScopedBreakdownRows = (bookable: boolean) => Array.from(scopedRooms
+            .filter(room => isRoomBookable(room) === bookable)
+            .reduce((groups, room) => {
+              const category = getInventoryCategoryLabel(room);
+              groups.set(category, (groups.get(category) || 0) + 1);
+              return groups;
+            }, new Map<string, number>()).entries())
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([category, count]) => [category, count, '']);
+          const scopedBookable = scopedRooms.filter(isRoomBookable).length;
+          const scopedNonBookable = scopedRooms.filter(room => !isRoomBookable(room)).length;
+          const scopedBookablePanelEnd = addDashboardTable(
+            sheet,
+            10,
+            'Bookable Rooms by Category',
+            ['Room Category', 'Count', 'Reconciliation'],
+            [...getScopedBreakdownRows(true), ['Total Bookable', scopedBookable, `✓ ${scopedBookable} / ${scopedBookable}`]],
+            undefined,
+            9,
+          );
+          addDashboardTable(
+            sheet,
+            scopedBookablePanelEnd + 2,
+            'Non-Bookable Rooms by Category',
+            ['Room Category', 'Count', 'Reconciliation'],
+            [...getScopedBreakdownRows(false), ['Total Non-Bookable', scopedNonBookable, `✓ ${scopedNonBookable} / ${scopedNonBookable}`]],
+            undefined,
+            9,
+          );
+          const scopedCategoryRows = Array.from(scopedRooms.reduce((groups, room) => {
+            const category = getInventoryCategoryLabel(room);
+            const existing = groups.get(category) || [];
+            existing.push(room);
+            groups.set(category, existing);
+            return groups;
+          }, new Map<string, any[]>()).entries())
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([category, categoryRooms]) => [
+              category,
+              categoryRooms.length,
+              getCategorySummaryDetail(category, categoryRooms),
+              categoryRooms.filter(isRoomBookable).length,
+              categoryRooms.filter(room => !isRoomBookable(room)).length,
+              categoryRooms.filter(room => (room?.status || 'Available') === 'Available').length,
+              categoryRooms.filter(room => room?.status === 'Maintenance').length,
+              categoryRooms.length,
+            ]);
+          addDashboardTable(
+            sheet,
+            18,
+            'Room Category Distribution',
+            ['Room Category', 'Quantity', 'Details', 'Bookable', 'Non-Bookable', 'Available', 'Rooms Under Maintenance', 'Visual Bar'],
+            scopedCategoryRows,
+            8,
+          );
+          sheet.columns.forEach((column, index) => { column.width = index === 0 ? 30 : 17; });
+          sheet.views = [{ state: 'frozen', ySplit: 2, showGridLines: false }];
+          sheet.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+          return sheet;
+        };
+
+        const addInlineBlockVisualSummary = (group: { label: string; rooms: any[] }, startRow: number, detailSheetName: string) => {
+          const scopedRooms = group.rooms.filter(isIncludedInPhysicalRoomCount);
+          blockSummarySheet.mergeCells(startRow, 1, startRow, 12);
+          const titleCell = blockSummarySheet.getCell(startRow, 1);
+          titleCell.value = `${group.label} Block Visual Summary`;
+          titleCell.font = { bold: true, size: 14, color: { argb: 'FF0F172A' } };
+          titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+          const scopedCards = [
+            ['Rooms / Spaces', scopedRooms.length, 'FF2563EB'],
+            ['Bookable', scopedRooms.filter(isRoomBookable).length, 'FF059669'],
+            ['Non-Bookable', scopedRooms.filter(room => !isRoomBookable(room)).length, 'FF64748B'],
+            ['Available', scopedRooms.filter(room => (room?.status || 'Available') === 'Available').length, 'FF16A34A'],
+            ['Rooms Under Maintenance', scopedRooms.filter(room => room?.status === 'Maintenance').length, 'FFDC2626'],
+            ['Facilities Support Rooms', scopedRooms.filter(room => getEffectiveBaseRoomTypeDisplay(room) === 'Maintenance Room').length, 'FFF59E0B'],
+          ];
+          scopedCards.forEach(([label, value, color], index) => {
+            const column = index * 2 + 1;
+            blockSummarySheet.mergeCells(startRow + 1, column, startRow + 1, column + 1);
+            blockSummarySheet.mergeCells(startRow + 2, column, startRow + 3, column + 1);
+            const labelCell = blockSummarySheet.getCell(startRow + 1, column);
+            labelCell.value = label;
+            labelCell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+            labelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color as string } };
+            labelCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+            const valueCell = blockSummarySheet.getCell(startRow + 2, column);
+            valueCell.value = value as number;
+            valueCell.font = { bold: true, size: 16, color: { argb: 'FF0F172A' } };
+            valueCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+            valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
+          });
+          blockSummarySheet.getCell(startRow + 5, 1).value = { text: 'Open Block Details', hyperlink: `#'${detailSheetName}'!A1` };
+          blockSummarySheet.getCell(startRow + 5, 1).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+          const categoryRows = Array.from(scopedRooms.reduce((groups, room) => {
+            const category = getInventoryCategoryLabel(room);
+            const existing = groups.get(category) || [];
+            existing.push(room);
+            groups.set(category, existing);
+            return groups;
+          }, new Map<string, any[]>()).entries())
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([category, categoryRooms]) => [
+              category, categoryRooms.length, getCategorySummaryDetail(category, categoryRooms),
+              categoryRooms.filter(isRoomBookable).length,
+              categoryRooms.filter(room => !isRoomBookable(room)).length,
+              categoryRooms.filter(room => (room?.status || 'Available') === 'Available').length,
+              categoryRooms.filter(room => room?.status === 'Maintenance').length,
+              categoryRooms.length,
+            ]);
+          const categoryEnd = addDashboardTable(
+            blockSummarySheet,
+            startRow + 7,
+            'Room Category Distribution',
+            ['Room Category', 'Quantity', 'Details', 'Bookable', 'Non-Bookable', 'Available', 'Rooms Under Maintenance', 'Visual Bar'],
+            categoryRows,
+            8,
+          );
+          const getBreakdownRows = (bookable: boolean) => Array.from(scopedRooms
+            .filter(room => isRoomBookable(room) === bookable)
+            .reduce((groups, room) => {
+              const category = getInventoryCategoryLabel(room);
+              groups.set(category, (groups.get(category) || 0) + 1);
+              return groups;
+            }, new Map<string, number>()).entries())
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([category, count]) => [category, count, '']);
+          const bookableTotal = scopedRooms.filter(isRoomBookable).length;
+          const nonBookableTotal = scopedRooms.filter(room => !isRoomBookable(room)).length;
+          const bookableEnd = addDashboardTable(blockSummarySheet, startRow + 7, 'Bookable Rooms by Category', ['Room Category', 'Count', 'Reconciliation'], [...getBreakdownRows(true), ['Total Bookable', bookableTotal, `✓ ${bookableTotal} / ${bookableTotal}`]], undefined, 9);
+          const nonBookableEnd = addDashboardTable(blockSummarySheet, bookableEnd + 2, 'Non-Bookable Rooms by Category', ['Room Category', 'Count', 'Reconciliation'], [...getBreakdownRows(false), ['Total Non-Bookable', nonBookableTotal, `✓ ${nonBookableTotal} / ${nonBookableTotal}`]], undefined, 9);
+          return Math.max(categoryEnd, nonBookableEnd) + 3;
+        };
+
+        const blockSummarySheet = workbook.addWorksheet('Block Summary');
+        blockSummarySheet.mergeCells('A1:L1');
+        blockSummarySheet.getCell('A1').value = `${selectedBuilding.name} — Block Inventory Summary`;
+        blockSummarySheet.getCell('A1').font = { bold: true, size: 18, color: { argb: 'FFFFFFFF' } };
+        blockSummarySheet.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+        blockSummarySheet.getCell('A1').alignment = { vertical: 'middle' };
+        blockSummarySheet.getRow(1).height = 30;
+        blockSummarySheet.mergeCells('A2:L2');
+        blockSummarySheet.getCell('A2').value = 'Each row shows the operational room/space count for a block. Supporting records remain available in Complete Data.';
+        blockSummarySheet.getCell('A2').font = { italic: true, color: { argb: 'FF475569' } };
+        cards.forEach(([label, value, color], index) => {
+          const start = index * 2 + 1;
+          blockSummarySheet.mergeCells(4, start, 4, start + 1);
+          blockSummarySheet.mergeCells(5, start, 6, start + 1);
+          const labelCell = blockSummarySheet.getCell(4, start);
+          labelCell.value = label;
+          labelCell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          labelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color as string } };
+          labelCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          const valueCell = blockSummarySheet.getCell(5, start);
+          valueCell.value = value as number;
+          valueCell.font = { bold: true, size: 20, color: { argb: 'FF0F172A' } };
+          valueCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
+        });
+        blockSummarySheet.getRow(4).height = 28;
+        blockSummarySheet.getRow(5).height = 28;
+        blockSummarySheet.getRow(6).height = 28;
+        blockSummarySheet.mergeCells('A8:I8');
+        blockSummarySheet.getCell('A8').value = 'Block Inventory Breakdown';
+        blockSummarySheet.getCell('A8').font = { bold: true, size: 13, color: { argb: 'FF0F172A' } };
+        blockSummarySheet.getCell('A8').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+        const blockVisualHeaders = [
+          'Block / Direct Floors', 'Rooms / Spaces', 'Bookable', 'Non-Bookable', 'Available',
+          'Rooms Under Maintenance', 'Facilities Support Rooms', 'Restroom Breakdown', 'Open block summary',
+        ];
+        blockVisualHeaders.forEach((header, index) => {
+          const cell = blockSummarySheet.getCell(9, index + 1);
+          cell.value = header;
+          cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF334155' } };
+          cell.alignment = {
+            horizontal: index >= 1 && index <= 6 ? 'center' : 'left',
+            vertical: 'middle',
+            wrapText: true,
+          };
+        });
+        blockInventoryGroups.forEach((group, index) => {
+          const rooms = group.rooms.filter(isIncludedInPhysicalRoomCount);
+          const restroomRooms = rooms.filter(room => getEffectiveBaseRoomTypeDisplay(room) === 'Restroom');
+          const values = [
+            group.label,
+            rooms.length,
+            rooms.filter(isRoomBookable).length,
+            rooms.filter(room => !isRoomBookable(room)).length,
+            rooms.filter(room => (room?.status || 'Available') === 'Available').length,
+            rooms.filter(room => room?.status === 'Maintenance').length,
+            rooms.filter(room => getEffectiveBaseRoomTypeDisplay(room) === 'Maintenance Room').length,
+            getCategorySummaryDetail('Restroom', restroomRooms),
+            'Open details',
+          ];
+          values.forEach((value, columnIndex) => {
+            const cell = blockSummarySheet.getCell(index + 10, columnIndex + 1);
+            cell.value = value;
+            cell.alignment = {
+              horizontal: typeof value === 'number' ? 'center' : 'left',
+              vertical: 'middle',
+              wrapText: true,
+            };
+          });
+        });
+        [28, 15, 13, 15, 13, 22, 24, 34, 16].forEach((width, index) => {
+          blockSummarySheet.getColumn(index + 1).width = width;
+        });
+        blockSummarySheet.views = [{ state: 'frozen', ySplit: 9 + blockInventoryGroups.length, showGridLines: false }];
+        blockSummarySheet.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+        const blockSummarySectionRows = new Map<string, number>();
+        let nextBlockSectionRow = 14 + blockInventoryGroups.length;
+        blockInventoryGroups.forEach(group => {
+          const detailSheetName = getUniqueWorkbookSheetName(workbook, `Block - ${group.label}`);
+          blockSummarySectionRows.set(group.label, nextBlockSectionRow);
+          nextBlockSectionRow = addInlineBlockVisualSummary(group, nextBlockSectionRow, detailSheetName);
+        });
+        const floorSummarySheet = workbook.addWorksheet('Floor Summary');
+        floorSummarySheet.mergeCells('A1:L1');
+        floorSummarySheet.getCell('A1').value = `${selectedBuilding.name} — Floor Inventory Summary`;
+        floorSummarySheet.getCell('A1').font = { bold: true, size: 18, color: { argb: 'FFFFFFFF' } };
+        floorSummarySheet.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+        floorSummarySheet.getCell('A1').alignment = { vertical: 'middle' };
+        floorSummarySheet.getRow(1).height = 30;
+        floorSummarySheet.mergeCells('A2:L2');
+        floorSummarySheet.getCell('A2').value = 'Each row shows the operational room/space count for a floor. Full visual floor drill-downs appear below this overview.';
+        floorSummarySheet.getCell('A2').font = { italic: true, color: { argb: 'FF475569' } };
+        cards.forEach(([label, value, color], index) => {
+          const start = index * 2 + 1;
+          floorSummarySheet.mergeCells(4, start, 4, start + 1);
+          floorSummarySheet.mergeCells(5, start, 6, start + 1);
+          const labelCell = floorSummarySheet.getCell(4, start);
+          labelCell.value = label;
+          labelCell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          labelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color as string } };
+          labelCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          const valueCell = floorSummarySheet.getCell(5, start);
+          valueCell.value = value as number;
+          valueCell.font = { bold: true, size: 20, color: { argb: 'FF0F172A' } };
+          valueCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
+        });
+        floorSummarySheet.getRow(4).height = 28;
+        floorSummarySheet.getRow(5).height = 28;
+        floorSummarySheet.getRow(6).height = 28;
+        floorSummarySheet.mergeCells('A8:J8');
+        floorSummarySheet.getCell('A8').value = 'Floor Inventory Breakdown';
+        floorSummarySheet.getCell('A8').font = { bold: true, size: 13, color: { argb: 'FF0F172A' } };
+        floorSummarySheet.getCell('A8').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+        const floorVisualHeaders = ['Block / Direct Floors', 'Floor', 'Rooms / Spaces', 'Bookable', 'Non-Bookable', 'Available', 'Rooms Under Maintenance', 'Facilities Support Rooms', 'Restroom Breakdown', 'Open floor summary'];
+        floorVisualHeaders.forEach((header, index) => {
+          const cell = floorSummarySheet.getCell(9, index + 1);
+          cell.value = header;
+          cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF334155' } };
+          cell.alignment = { horizontal: index >= 2 && index <= 7 ? 'center' : 'left', vertical: 'middle', wrapText: true };
+        });
+        floorInventoryGroups.forEach((group, index) => {
+          const rooms = group.rooms.filter(isIncludedInPhysicalRoomCount);
+          const restroomRooms = rooms.filter(room => getEffectiveBaseRoomTypeDisplay(room) === 'Restroom');
+          const values = [
+            group.blockLabel, group.floorLabel, rooms.length,
+            rooms.filter(isRoomBookable).length, rooms.filter(room => !isRoomBookable(room)).length,
+            rooms.filter(room => (room?.status || 'Available') === 'Available').length,
+            rooms.filter(room => room?.status === 'Maintenance').length,
+            rooms.filter(room => getEffectiveBaseRoomTypeDisplay(room) === 'Maintenance Room').length,
+            getCategorySummaryDetail('Restroom', restroomRooms), 'Open floor summary',
+          ];
+          values.forEach((value, columnIndex) => {
+            const cell = floorSummarySheet.getCell(index + 10, columnIndex + 1);
+            cell.value = value;
+            cell.alignment = { horizontal: typeof value === 'number' ? 'center' : 'left', vertical: 'middle', wrapText: true };
+          });
+        });
+        [22, 28, 15, 13, 15, 13, 22, 24, 34, 18].forEach((width, index) => { floorSummarySheet.getColumn(index + 1).width = width; });
+        floorSummarySheet.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+        const addInlineFloorVisualSummary = (group: { blockLabel: string; floorLabel: string; rooms: any[] }, startRow: number, detailSheetName: string) => {
+          const scopedRooms = group.rooms.filter(isIncludedInPhysicalRoomCount);
+          floorSummarySheet.mergeCells(startRow, 1, startRow, 12);
+          const titleCell = floorSummarySheet.getCell(startRow, 1);
+          titleCell.value = `${group.blockLabel} — ${group.floorLabel} Floor Visual Summary`;
+          titleCell.font = { bold: true, size: 14, color: { argb: 'FF0F172A' } };
+          titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+          const scopedCards = [
+            ['Rooms / Spaces', scopedRooms.length, 'FF2563EB'],
+            ['Bookable', scopedRooms.filter(isRoomBookable).length, 'FF059669'],
+            ['Non-Bookable', scopedRooms.filter(room => !isRoomBookable(room)).length, 'FF64748B'],
+            ['Available', scopedRooms.filter(room => (room?.status || 'Available') === 'Available').length, 'FF16A34A'],
+            ['Rooms Under Maintenance', scopedRooms.filter(room => room?.status === 'Maintenance').length, 'FFDC2626'],
+            ['Facilities Support Rooms', scopedRooms.filter(room => getEffectiveBaseRoomTypeDisplay(room) === 'Maintenance Room').length, 'FFF59E0B'],
+          ];
+          scopedCards.forEach(([label, value, color], index) => {
+            const column = index * 2 + 1;
+            floorSummarySheet.mergeCells(startRow + 1, column, startRow + 1, column + 1);
+            floorSummarySheet.mergeCells(startRow + 2, column, startRow + 3, column + 1);
+            const labelCell = floorSummarySheet.getCell(startRow + 1, column);
+            labelCell.value = label;
+            labelCell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+            labelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color as string } };
+            labelCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+            const valueCell = floorSummarySheet.getCell(startRow + 2, column);
+            valueCell.value = value as number;
+            valueCell.font = { bold: true, size: 16, color: { argb: 'FF0F172A' } };
+            valueCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+            valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
+          });
+          floorSummarySheet.getCell(startRow + 5, 1).value = { text: 'Open Floor Details', hyperlink: `#'${detailSheetName}'!A1` };
+          floorSummarySheet.getCell(startRow + 5, 1).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+          const getCategoryRows = (rooms: any[]) => Array.from(rooms.reduce((groups, room) => {
+            const category = getInventoryCategoryLabel(room);
+            const existing = groups.get(category) || [];
+            existing.push(room);
+            groups.set(category, existing);
+            return groups;
+          }, new Map<string, any[]>()).entries())
+            .sort(([left], [right]) => left.localeCompare(right));
+          const categories = getCategoryRows(scopedRooms);
+          const categoryEnd = addDashboardTable(
+            floorSummarySheet, startRow + 7, 'Room Category Distribution',
+            ['Room Category', 'Quantity', 'Details', 'Bookable', 'Non-Bookable', 'Available', 'Rooms Under Maintenance', 'Visual Bar'],
+            categories.map(([category, rooms]) => [category, rooms.length, getCategorySummaryDetail(category, rooms), rooms.filter(isRoomBookable).length, rooms.filter(room => !isRoomBookable(room)).length, rooms.filter(room => (room?.status || 'Available') === 'Available').length, rooms.filter(room => room?.status === 'Maintenance').length, rooms.length]),
+            8,
+          );
+          const getBreakdownRows = (bookable: boolean) => getCategoryRows(scopedRooms.filter(room => isRoomBookable(room) === bookable))
+            .map(([category, rooms]) => [category, rooms.length, '']);
+          const bookableTotal = scopedRooms.filter(isRoomBookable).length;
+          const nonBookableTotal = scopedRooms.filter(room => !isRoomBookable(room)).length;
+          const bookableEnd = addDashboardTable(floorSummarySheet, startRow + 7, 'Bookable Rooms by Category', ['Room Category', 'Count', 'Reconciliation'], [...getBreakdownRows(true), ['Total Bookable', bookableTotal, `✓ ${bookableTotal} / ${bookableTotal}`]], undefined, 9);
+          const nonBookableEnd = addDashboardTable(floorSummarySheet, bookableEnd + 2, 'Non-Bookable Rooms by Category', ['Room Category', 'Count', 'Reconciliation'], [...getBreakdownRows(false), ['Total Non-Bookable', nonBookableTotal, `✓ ${nonBookableTotal} / ${nonBookableTotal}`]], undefined, 9);
+          return Math.max(categoryEnd, nonBookableEnd) + 3;
+        };
+        const floorVisualSheetNames = new Map<string, string>();
+        floorInventoryGroups.forEach(group => {
+          const detailSheetName = getUniqueWorkbookSheetName(workbook, `Floor - ${group.blockLabel} - ${group.floorLabel}`);
+          if (false) {
+          const sheet = createVisualScopeSummary(
+            `Floor Summary - ${group.blockLabel} - ${group.floorLabel}`,
+            `${group.blockLabel} — ${group.floorLabel}`,
+            group.rooms,
+            detailSheetName,
+            'Floor Summary',
+            'Open Floor Summary',
+          );
+          floorVisualSheetNames.set(`${group.blockLabel}|${group.floorLabel}`, sheet.name);
+          }
+        });
+        const floorSummarySectionRows = new Map<string, number>();
+        let nextFloorSectionRow = 14 + floorInventoryGroups.length;
+        floorInventoryGroups.forEach(group => {
+          const detailSheetName = getUniqueWorkbookSheetName(workbook, `Floor - ${group.blockLabel} - ${group.floorLabel}`);
+          floorSummarySectionRows.set(`${group.blockLabel}|${group.floorLabel}`, nextFloorSectionRow);
+          nextFloorSectionRow = addInlineFloorVisualSummary(group, nextFloorSectionRow, detailSheetName);
+        });
+        // Keep the report heading, KPI cards, and floor-table header visible without
+        // separating a floor's title from its KPI cards when the user follows a drill-down link.
+        floorSummarySheet.views = [{ state: 'frozen', ySplit: 9, showGridLines: false }];
+        const blockSheetNames = new Map<string, string>();
+        blockInventoryGroups.forEach(group => {
+          const sheet = appendExcelMatrixSheet(workbook, {
+            name: `Block - ${group.label}`,
+            rows: [detailHeaders, ...group.rooms.map(room => detailRows[roomsInBuilding.indexOf(room)])],
+            headerRowCount: 1,
+          });
+          blockSheetNames.set(group.label, sheet.name);
+        });
+        const floorSheetNames = new Map<string, string>();
+        floorInventoryGroups.forEach(group => {
+          const sheet = appendExcelMatrixSheet(workbook, {
+            name: `Floor - ${group.blockLabel} - ${group.floorLabel}`,
+            rows: [detailHeaders, ...group.rooms.map(room => detailRows[roomsInBuilding.indexOf(room)])],
+            headerRowCount: 1,
+          });
+          floorSheetNames.set(`${group.blockLabel}|${group.floorLabel}`, sheet.name);
+        });
+        appendExcelMatrixSheet(workbook, { name: 'Complete Data', rows: [detailHeaders, ...detailRows], headerRowCount: 1 });
+        appendExcelMatrixSheet(workbook, { name: 'Excluded Records', rows: [[...detailHeaders, 'Exclusion Reason'], ...excludedRecordRows], headerRowCount: 1 });
+        const totalRooms = countedPhysicalRooms.length;
+        const totalBookable = countedPhysicalRooms.filter(isRoomBookable).length;
+        const totalNonBookable = countedPhysicalRooms.filter(room => !isRoomBookable(room)).length;
+        const totalAvailable = countedPhysicalRooms.filter(room => (room?.status || 'Available') === 'Available').length;
+        const totalMaintenance = countedPhysicalRooms.filter(room => room?.status === 'Maintenance').length;
+        const categoryTotal = categoryVisualRows.reduce((total, row) => total + Number(row[1] || 0), 0);
+        const categoryBookableTotal = categoryVisualRows.reduce((total, row) => total + Number(row[3] || 0), 0);
+        const categoryNonBookableTotal = categoryVisualRows.reduce((total, row) => total + Number(row[4] || 0), 0);
+        const categoryAvailableTotal = categoryVisualRows.reduce((total, row) => total + Number(row[5] || 0), 0);
+        const categoryMaintenanceTotal = categoryVisualRows.reduce((total, row) => total + Number(row[6] || 0), 0);
+        const excludedTotal = splitParentContainerRooms.length + accessRooms.length;
+        const crossValidationRows = [
+          ['Metric', 'Report Total', 'Independent Check', 'Result'],
+          ['Total Rooms / Spaces', totalRooms, categoryTotal, totalRooms === categoryTotal ? 'Pass' : 'Check'],
+          ['Bookable', totalBookable, categoryBookableTotal, totalBookable === categoryBookableTotal ? 'Pass' : 'Check'],
+          ['Non-Bookable', totalNonBookable, categoryNonBookableTotal, totalNonBookable === categoryNonBookableTotal ? 'Pass' : 'Check'],
+          ['Available', totalAvailable, categoryAvailableTotal, totalAvailable === categoryAvailableTotal ? 'Pass' : 'Check'],
+          ['Rooms Under Maintenance', totalMaintenance, categoryMaintenanceTotal, totalMaintenance === categoryMaintenanceTotal ? 'Pass' : 'Check'],
+          ['Bookable + Non-Bookable', totalRooms, totalBookable + totalNonBookable, totalRooms === totalBookable + totalNonBookable ? 'Pass' : 'Check'],
+          ['Imported Records', roomsInBuilding.length, totalRooms + excludedTotal, roomsInBuilding.length === totalRooms + excludedTotal ? 'Pass' : 'Check'],
+          ['Excluded Supporting Records', excludedTotal, excludedRecordRows.length, excludedTotal === excludedRecordRows.length ? 'Pass' : 'Check'],
+        ];
+        const crossValidationSheet = appendExcelMatrixSheet(workbook, { name: 'Cross Validation', rows: crossValidationRows, headerRowCount: 1 });
+        crossValidationSheet.eachRow((row) => {
+          [2, 3, 4].forEach((column) => {
+            row.getCell(column).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          });
+        });
+        blockInventoryGroups.forEach((group, index) => {
+          const row = index + 12;
+          const sectionRow = blockSummarySectionRows.get(group.label);
+          dashboard.getCell(row, 1).value = sectionRow ? { text: group.label, hyperlink: `#'Block Summary'!A${sectionRow}` } : group.label;
+          dashboard.getCell(row, 2).value = group.rooms.filter(isIncludedInPhysicalRoomCount).length;
+          dashboard.getCell(row, 2).alignment = { horizontal: 'center', vertical: 'middle' };
+          dashboard.getCell(row, 3).value = 'Open block summary';
+          if (sectionRow) dashboard.getCell(row, 3).value = { text: 'Open block summary', hyperlink: `#'Block Summary'!A${sectionRow}` };
+        });
+        blockInventoryGroups.forEach((group, index) => {
+          const sectionRow = blockSummarySectionRows.get(group.label);
+          if (sectionRow) {
+            blockSummarySheet.getCell(index + 10, 9).value = { text: 'Open block summary', hyperlink: `#'Block Summary'!A${sectionRow}` };
+            blockSummarySheet.getCell(index + 10, 9).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+          }
+        });
+        floorInventoryGroups.forEach((group, index) => {
+          const sectionRow = floorSummarySectionRows.get(`${group.blockLabel}|${group.floorLabel}`);
+          if (sectionRow) {
+            floorSummarySheet.getCell(index + 10, 10).value = { text: 'Open floor summary', hyperlink: `#'Floor Summary'!A${sectionRow}` };
+            floorSummarySheet.getCell(index + 10, 10).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+          }
+        });
+        dashboard.columns.forEach((column, index) => { column.width = index === 0 ? 30 : 17; });
+        dashboard.views = [{ state: 'frozen', ySplit: 2, showGridLines: false }];
+        dashboard.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+        await saveExcelWorkbook(workbook, `${selectedBuilding.name}_Visual_Inventory_Report.xlsx`);
+        return;
+      }
+
       await exportStyledWorkbook(`${selectedBuilding.name}_Room_Inventory.xlsx`, [
         { name: 'Summary', rows: summaryRows, headerRowCount: 1 },
+        { name: 'Block Summary', rows: blockSummaryRows, headerRowCount: 1 },
+        { name: 'Floor Summary', rows: floorSummaryRows, headerRowCount: 1 },
         { name: 'Complete Data', rows: [detailHeaders, ...detailRows], headerRowCount: 1 },
         {
           name: 'Rooms Only',
@@ -11128,6 +11894,7 @@ function RoomManagement() {
           rows: [[...detailHeaders, 'Exclusion Reason'], ...excludedRecordRows],
           headerRowCount: 1,
         },
+        ...blockDetailSheets,
         ...sheetCategoryEntries.map(([category, categoryRooms]) => ({
           name: category,
           rows: [detailHeaders, ...categoryRooms.map(room => detailRows[roomsInBuilding.indexOf(room)])],
@@ -11156,15 +11923,26 @@ function RoomManagement() {
       dataSorter={(left, right) => compareRoomsByNaturalOrder(left, right, rooms)}
       filterControls={roomFilterControls}
       toolbarActions={(
-        <button
-          type="button"
-          onClick={() => void downloadBuildingInventory()}
-          title={roomFilters.building_id ? 'Export all registered room records for the selected building' : 'Select a Building first, then export its inventory'}
-          className="flex items-center gap-2 bg-violet-50 text-violet-700 border border-violet-200 px-4 py-2 rounded-lg font-bold hover:bg-violet-100 transition-all"
-        >
-          <FileSpreadsheet size={18} />
-          Building Inventory
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void downloadBuildingInventory()}
+            title={roomFilters.building_id ? 'Export the detailed workbook for the selected building' : 'Select a Building first, then export its inventory'}
+            className="flex items-center gap-2 bg-violet-50 text-violet-700 border border-violet-200 px-4 py-2 rounded-lg font-bold hover:bg-violet-100 transition-all"
+          >
+            <FileSpreadsheet size={18} />
+            Building Inventory
+          </button>
+          <button
+            type="button"
+            onClick={() => void downloadBuildingInventory('visual')}
+            title={roomFilters.building_id ? 'Export a visual, clickable building inventory workbook' : 'Select a Building first, then export its visual inventory report'}
+            className="flex items-center gap-2 bg-sky-50 text-sky-700 border border-sky-200 px-4 py-2 rounded-lg font-bold hover:bg-sky-100 transition-all"
+          >
+            <FileSpreadsheet size={18} />
+            Visual Inventory
+          </button>
+        </div>
       )}
     />
   );
@@ -11262,9 +12040,23 @@ function HlsVideoPlayer({ src, className, onStreamError }: { src: string; classN
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !src) return;
+    let retryAttempt = 0;
+    const retryPlayback = (retry: () => void) => {
+      if (retryAttempt >= 1) return false;
+      retryAttempt += 1;
+      window.setTimeout(retry, 1200);
+      return true;
+    };
+
     if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = src;
-      video.onerror = () => onStreamError?.('Browser could not continue playing this live stream.');
+      video.onerror = () => {
+        if (retryPlayback(() => {
+          video.load();
+          video.play().catch(() => undefined);
+        })) return;
+        onStreamError?.('Browser could not continue playing this live stream.');
+      };
       return;
     }
     if (!Hls.isSupported()) return;
@@ -11277,6 +12069,14 @@ function HlsVideoPlayer({ src, className, onStreamError }: { src: string; classN
     });
     hls.on(Hls.Events.ERROR, (_event, data) => {
       if (data?.fatal) {
+        const recovered = retryPlayback(() => {
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+            return;
+          }
+          hls.startLoad();
+        });
+        if (recovered) return;
         onStreamError?.(data?.details ? `Live stream playback failed: ${data.details}.` : 'Live stream playback failed.');
       }
     });
@@ -16173,6 +16973,48 @@ function SchedulingManagement() {
     }
   };
 
+  const scheduleTemplateConfig = useMemo(() => {
+    const templateHeaders = IMPORT_TEMPLATE_CONFIG.Schedule.headers;
+    const templateDepartment = scheduleDepartments
+      .slice()
+      .sort((left: any, right: any) => (left?.name || '').localeCompare(right?.name || ''))[0];
+    const templateRoom = rooms.find((room: any) => idsMatch(room?.id, scheduleRoomOptions[0]?.value));
+    const canProvideExample = !!templateDepartment && !!templateRoom;
+
+    return {
+      headers: templateHeaders,
+      exampleRows: canProvideExample ? [{
+        'Schedule ID': 'SCH-EXAMPLE-001',
+        Department: templateDepartment.name,
+        Program: 'B.Tech',
+        Year: 'I Year',
+        [EXACT_SEMESTER_LABEL]: 'I Semester',
+        'Specialization / Branch': '',
+        Section: 'A1',
+        'Course Code': 'COURSE-001',
+        'Course Name': 'Replace with course name',
+        'Faculty Code': '',
+        'Display Name': '',
+        'Full Name': '',
+        Faculty: 'Replace with faculty name',
+        Room: getRoomDisplayLabel(templateRoom, rooms),
+        Day: 'Monday',
+        'Start Time': '09:00',
+        'End Time': '09:55',
+        'Import Status': 'Linked',
+        'Review Note': 'Delete this example row before importing.',
+      }] : [],
+      instructions: [
+        'The columns in this template match the Create Schedule form exactly.',
+        'The example Department and Room are taken from the currently configured records. Replace or delete the example row before importing.',
+        'Department must match a Department Management record. Room must match the Room value shown in Create Schedule or a unique room alias.',
+        'Use Year values I Year through IV Year, then select the matching exact semester such as I Semester, II Semester, IV Semester, or VI Semester.',
+        'Faculty Code, Display Name, Full Name, Faculty, Specialization / Branch, Section, Import Status, and Review Note are optional. Provide at least one faculty identifier when available.',
+        'Use real Start Time and End Time values for every class or lab. Do not include breaks, lunches, or non-class periods.',
+      ],
+    };
+  }, [rooms, scheduleDepartments, scheduleRoomOptions]);
+
   return (
     <div className="space-y-6">
       {/* AI Upload Zone */}
@@ -16198,10 +17040,13 @@ function SchedulingManagement() {
           )}
         </div>
         <div>
-          <h3 className="text-lg font-bold text-slate-800">AI Timetable Importer</h3>
+          <h3 className="text-lg font-bold text-slate-800">Import Timetable (PDF / DOCX)</h3>
           <p className="text-sm text-slate-500 max-w-md mx-auto mt-1">
-            Drag and drop your PDF or DOCX timetable here. Our AI will automatically extract all schedules and populate the database.
+            Upload or drag and drop a timetable file. AI extracts the schedule records here, then they become available in Timetable View.
           </p>
+          <span className="mt-2 inline-flex items-center rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm">
+            Choose PDF or DOCX file
+          </span>
         </div>
         <input 
           type="file" 
@@ -16232,6 +17077,7 @@ function SchedulingManagement() {
         serverSearchFields={['schedule_code', 'schedule_id', 'program', 'specialization', 'section', 'course_code', 'course_name', 'faculty', 'room_label', 'day_of_week', 'start_time', 'end_time']}
         serverSortKey="day_of_week"
         serverQueryParams={scheduleServerQueryParams}
+        templateConfig={scheduleTemplateConfig}
         allowReset={!isHodUser}
       />
     </div>

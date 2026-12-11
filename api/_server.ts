@@ -4113,6 +4113,7 @@ type CameraStreamState = {
 const activeCameraStreams = new Map<string, CameraStreamState>();
 const recentCameraStreamErrors = new Map<string, string>();
 const CAMERA_STREAM_STALE_AFTER_MS = 15000;
+const CAMERA_STREAM_READY_SEGMENT_COUNT = 2;
 
 let ffmpegAvailability: Promise<boolean> | null = null;
 
@@ -4257,7 +4258,7 @@ const rememberCameraStreamError = (key: string, message: any) => {
 };
 
 const getCameraStreamHealth = async (key: string, active: CameraStreamState | undefined) => {
-  let playlistReady = false;
+  let playlistExists = false;
   let playlistUpdatedAt: number | null = null;
   let latestSegmentUpdatedAt: number | null = null;
   let segmentCount = 0;
@@ -4265,10 +4266,10 @@ const getCameraStreamHealth = async (key: string, active: CameraStreamState | un
   if (active) {
     try {
       const playlistStat = await fs.promises.stat(active.playlistPath);
-      playlistReady = playlistStat.isFile();
+      playlistExists = playlistStat.isFile();
       playlistUpdatedAt = playlistStat.mtimeMs;
     } catch {
-      playlistReady = false;
+      playlistExists = false;
     }
 
     try {
@@ -4295,6 +4296,7 @@ const getCameraStreamHealth = async (key: string, active: CameraStreamState | un
 
   const running = !!active && active.exitCode === null && active.exitSignal === null && !active.process.killed;
   const lastUpdateAt = Math.max(playlistUpdatedAt || 0, latestSegmentUpdatedAt || 0) || null;
+  const playlistReady = playlistExists && segmentCount >= CAMERA_STREAM_READY_SEGMENT_COUNT;
   const stale = !!active && playlistReady && running && !!lastUpdateAt && Date.now() - lastUpdateAt > CAMERA_STREAM_STALE_AFTER_MS;
   const lastError = active?.lastError || recentCameraStreamErrors.get(key) || "";
   const exitMessage = !active
@@ -4313,6 +4315,7 @@ const getCameraStreamHealth = async (key: string, active: CameraStreamState | un
     exitedAt: active?.exitedAt || null,
     exitCode: active?.exitCode ?? null,
     exitSignal: active?.exitSignal || null,
+    playlistExists,
     playlistReady,
     playlistUrl: playlistReady ? `/api/camera-streams/${key}/index.m3u8` : "",
     playlistUpdatedAt,
