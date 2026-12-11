@@ -428,6 +428,30 @@ const getPrimarySchemaSql = (dialect: DatabaseDialect) => {
       FOREIGN KEY(room_id) REFERENCES rooms(id)
     );
 
+    CREATE TABLE IF NOT EXISTS space_assignments (
+      id ${idDefinition},
+      assignee_type TEXT NOT NULL,
+      official_user_id INTEGER,
+      department_id INTEGER,
+      scope_type TEXT NOT NULL,
+      building_id INTEGER NOT NULL,
+      block_id INTEGER,
+      floor_id INTEGER,
+      room_id INTEGER,
+      assignment_role TEXT,
+      use_mode TEXT NOT NULL DEFAULT 'Administrative',
+      status TEXT NOT NULL DEFAULT 'Active',
+      start_date DATE,
+      end_date DATE,
+      notes TEXT,
+      FOREIGN KEY(official_user_id) REFERENCES users(id),
+      FOREIGN KEY(department_id) REFERENCES departments(id),
+      FOREIGN KEY(building_id) REFERENCES buildings(id),
+      FOREIGN KEY(block_id) REFERENCES blocks(id),
+      FOREIGN KEY(floor_id) REFERENCES floors(id),
+      FOREIGN KEY(room_id) REFERENCES rooms(id)
+    );
+
     CREATE TABLE IF NOT EXISTS timing_profiles (
       id ${idDefinition},
       profile_id TEXT UNIQUE NOT NULL,
@@ -593,6 +617,10 @@ const getPrimarySchemaSql = (dialect: DatabaseDialect) => {
     CREATE INDEX IF NOT EXISTS idx_department_allocations_department_id ON department_allocations(department_id);
     CREATE INDEX IF NOT EXISTS idx_hod_room_allocations_hod_user_id ON hod_room_allocations(hod_user_id);
     CREATE INDEX IF NOT EXISTS idx_hod_room_allocations_room_id ON hod_room_allocations(room_id);
+    CREATE INDEX IF NOT EXISTS idx_space_assignments_official_user_id ON space_assignments(official_user_id);
+    CREATE INDEX IF NOT EXISTS idx_space_assignments_department_id ON space_assignments(department_id);
+    CREATE INDEX IF NOT EXISTS idx_space_assignments_building_id ON space_assignments(building_id);
+    CREATE INDEX IF NOT EXISTS idx_space_assignments_room_id ON space_assignments(room_id);
     CREATE INDEX IF NOT EXISTS idx_bookings_room_id ON bookings(room_id);
     CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(date);
   `;
@@ -5745,6 +5773,77 @@ const canManageHodRoomAllocations = (role: unknown) => {
   return isAdminRole(role) || ["dean (p&m)", "infrastructure manager"].includes(normalizedRole);
 };
 
+const canManageSpaceAssignments = (role: unknown) => {
+  const normalizedRole = normalizeRoleLabel(role);
+  return isAdminRole(role) || ["dean (p&m)", "infrastructure manager"].includes(normalizedRole);
+};
+
+const normalizeSpaceAssignmentPayload = async (payload: any) => {
+  const next = { ...(payload || {}) };
+  const assigneeType = next.assignee_type?.toString().trim();
+  const scopeType = next.scope_type?.toString().trim();
+  if (!["Official", "Department"].includes(assigneeType)) {
+    throw new Error("Select Official or Department as the assignee.");
+  }
+  if (!["Building", "Block", "Floor", "Room"].includes(scopeType)) {
+    throw new Error("Select Building, Block, Floor, or Room as the assignment scope.");
+  }
+  if (assigneeType === "Official") {
+    if (!next.official_user_id) throw new Error("Select the official receiving this space assignment.");
+    const official = await db.prepare("SELECT id FROM users WHERE id = ?").get(next.official_user_id) as any;
+    if (!official) throw new Error("Please select a valid official.");
+    next.department_id = null;
+  } else {
+    if (!next.department_id) throw new Error("Select the department receiving this space assignment.");
+    const department = await db.prepare("SELECT id FROM departments WHERE id = ?").get(next.department_id) as any;
+    if (!department) throw new Error("Please select a valid department.");
+    next.official_user_id = null;
+  }
+
+  let building: any = null;
+  let block: any = null;
+  let floor: any = null;
+  let room: any = null;
+  if (scopeType === "Building") {
+    building = await db.prepare("SELECT id FROM buildings WHERE id = ?").get(next.building_id) as any;
+    if (!building) throw new Error("Select a valid building.");
+    next.block_id = null;
+    next.floor_id = null;
+    next.room_id = null;
+  } else if (scopeType === "Block") {
+    block = await db.prepare("SELECT id, building_id FROM blocks WHERE id = ?").get(next.block_id) as any;
+    if (!block) throw new Error("Select a valid block.");
+    next.building_id = block.building_id;
+    next.floor_id = null;
+    next.room_id = null;
+  } else if (scopeType === "Floor") {
+    floor = await db.prepare("SELECT id, block_id FROM floors WHERE id = ?").get(next.floor_id) as any;
+    if (!floor) throw new Error("Select a valid floor.");
+    block = await db.prepare("SELECT id, building_id FROM blocks WHERE id = ?").get(floor.block_id) as any;
+    if (!block) throw new Error("The selected floor has no valid block.");
+    next.block_id = block.id;
+    next.building_id = block.building_id;
+    next.room_id = null;
+  } else {
+    room = await db.prepare("SELECT id, floor_id FROM rooms WHERE id = ?").get(next.room_id) as any;
+    if (!room) throw new Error("Select a valid room.");
+    floor = await db.prepare("SELECT id, block_id FROM floors WHERE id = ?").get(room.floor_id) as any;
+    block = floor ? await db.prepare("SELECT id, building_id FROM blocks WHERE id = ?").get(floor.block_id) as any : null;
+    if (!floor || !block) throw new Error("The selected room does not have a complete building location.");
+    next.floor_id = floor.id;
+    next.block_id = block.id;
+    next.building_id = block.building_id;
+  }
+
+  next.assignment_role = next.assignment_role?.toString().trim() || (assigneeType === "Official" ? "Primary Office" : "Department Space");
+  next.use_mode = next.use_mode?.toString().trim() || "Administrative";
+  next.status = next.status?.toString().trim() || "Active";
+  if (next.start_date && next.end_date && next.start_date > next.end_date) {
+    throw new Error("End date cannot be earlier than start date.");
+  }
+  return next;
+};
+
 const getApprovedBookingConflict = async (booking: any, excludeId?: string | number) => {
   if (!booking?.room_id || !booking?.date || !booking?.start_time || !booking?.end_time) return null;
   return await db.prepare(`
@@ -6762,6 +6861,9 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
     if (tableName === "hod_room_allocations" && !canManageHodRoomAllocations((req as any).user?.role)) {
       return res.status(403).json({ error: "You do not have permission to allocate rooms to HOD users." });
     }
+    if (tableName === "space_assignments" && !canManageSpaceAssignments((req as any).user?.role)) {
+      return res.status(403).json({ error: "You do not have permission to manage official or department space assignments." });
+    }
     if (tableName === "users" && !req.body.password) {
       req.body.password = "Welcome123";
     }
@@ -6834,6 +6936,9 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
       }
       if (tableName === "cameras") {
         req.body = normalizeCameraPayload(req.body);
+      }
+      if (tableName === "space_assignments") {
+        req.body = await normalizeSpaceAssignmentPayload(req.body);
       }
       req.body = await normalizeHierarchyReferencePayload(tableName, req.body);
       validateTableSpecificPayload(tableName, req.body);
@@ -7060,6 +7165,9 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
     if (tableName === "hod_room_allocations" && !canManageHodRoomAllocations((req as any).user?.role)) {
       return res.status(403).json({ error: "You do not have permission to allocate rooms to HOD users." });
     }
+    if (tableName === "space_assignments" && !canManageSpaceAssignments((req as any).user?.role)) {
+      return res.status(403).json({ error: "You do not have permission to manage official or department space assignments." });
+    }
     if (tableName === "users" && !req.body.password) {
       delete req.body.password;
     }
@@ -7136,6 +7244,9 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
       }
       if (tableName === "cameras") {
         req.body = normalizeCameraPayload({ ...existingItem, ...req.body });
+      }
+      if (tableName === "space_assignments") {
+        req.body = await normalizeSpaceAssignmentPayload({ ...existingItem, ...req.body });
       }
       req.body = await normalizeHierarchyReferencePayload(tableName, req.body);
       validateTableSpecificPayload(tableName, { ...existingItem, ...req.body });
@@ -7412,6 +7523,9 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
     if (tableName === "hod_room_allocations" && !canManageHodRoomAllocations((req as any).user?.role)) {
       return res.status(403).json({ error: "You do not have permission to reset HOD room allocations." });
     }
+    if (tableName === "space_assignments" && !canManageSpaceAssignments((req as any).user?.role)) {
+      return res.status(403).json({ error: "You do not have permission to reset official or department space assignments." });
+    }
     try {
       if (tableName === "department_allocations") {
         const dependentCount = await db.prepare("SELECT COUNT(*) as total FROM batch_room_allocations").get() as any;
@@ -7443,6 +7557,9 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
     }
     if (tableName === "hod_room_allocations" && !canManageHodRoomAllocations((req as any).user?.role)) {
       return res.status(403).json({ error: "You do not have permission to remove HOD room allocations." });
+    }
+    if (tableName === "space_assignments" && !canManageSpaceAssignments((req as any).user?.role)) {
+      return res.status(403).json({ error: "You do not have permission to remove official or department space assignments." });
     }
     try {
       const existingItem = await db.prepare(`SELECT * FROM ${tableName} WHERE ${idField} = ?`).get(req.params.id) as any;
@@ -8474,6 +8591,7 @@ createCrudRoutes("schools");
 createCrudRoutes("departments");
 createCrudRoutes("department_allocations");
 createCrudRoutes("hod_room_allocations");
+createCrudRoutes("space_assignments");
 createCrudRoutes("academic_calendars");
 createCrudRoutes("timing_profiles");
 createCrudRoutes("batch_room_allocations");

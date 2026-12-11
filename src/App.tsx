@@ -4479,6 +4479,7 @@ function Sidebar() {
     { name: 'School Management', icon: BookOpen, path: '/schools', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
     { name: 'Department Management', icon: Layers, path: '/departments', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
     { name: 'HOD Management', icon: Users, path: '/hods', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
+    { name: 'Space Assignments', icon: DoorOpen, path: '/space-assignments', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
     { name: 'Faculty Directory', icon: Users, path: '/faculties', roles: ['Administrator', 'Admin', 'Master Admin', 'Faculty', 'HOD', 'Dean', 'Timetable Coordinator', 'Dean (P&M)', 'Deputy Dean (P&M)', ...executiveMenuRoles] },
     { name: 'Faculty Profile Management', icon: FileSpreadsheet, path: '/faculty-management', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
     { name: 'Timing Profile Management', icon: Clock, path: '/timing-profiles', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'] },
@@ -5180,6 +5181,20 @@ export default function App() {
                   { table: 'departments', label: 'Departments' },
                 ]}>
                   <UserManagement fixedRole="HOD" />
+                </DependencyGuard>
+              </Layout>
+            </ProtectedRoute>
+          } />
+          <Route path="/space-assignments" element={
+            <ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)']}>
+              <Layout title="Space & Official Assignments">
+                <DependencyGuard dependencies={[
+                  { table: 'buildings', label: 'Buildings' },
+                  { table: 'blocks', label: 'Blocks' },
+                  { table: 'floors', label: 'Floors' },
+                  { table: 'rooms', label: 'Rooms' },
+                ]}>
+                  <SpaceAssignmentManagement />
                 </DependencyGuard>
               </Layout>
             </ProtectedRoute>
@@ -9506,6 +9521,15 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
       dataFilter={(item: any) => isFixedRoleRecord(item) && canManageUserRecord(item)}
       initialFormData={fixedRole ? { role: fixedRole, access_type: 'Department' } : {}}
       allowReset={!fixedRole && isAdminRole(user?.role)}
+      toolbarActions={fixedRole === 'HOD' ? (
+        <Link
+          to="/space-assignments"
+          className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 font-bold text-indigo-700 transition-all hover:bg-indigo-100"
+        >
+          <DoorOpen size={18} />
+          Assign HOD Office
+        </Link>
+      ) : null}
     />
   );
 }
@@ -16127,6 +16151,145 @@ function HODRoomAllocationManagement() {
 
 function DepartmentAllocationManagement() {
   return <RoomMappingManagement mode="department" />;
+}
+
+function SpaceAssignmentManagement() {
+  const [users, setUsers] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<any[]>([]);
+  const [buildings, setBuildings] = useState<any[]>([]);
+  const [blocks, setBlocks] = useState<any[]>([]);
+  const [floors, setFloors] = useState<any[]>([]);
+  const [rooms, setRooms] = useState<any[]>([]);
+
+  const refreshLookups = async () => {
+    const [userData, departmentData, buildingData, blockData, floorData, roomData] = await fetchSharedLookupJsons([
+      '/api/users',
+      '/api/departments',
+      '/api/buildings',
+      '/api/blocks',
+      '/api/floors',
+      '/api/rooms',
+    ]);
+    setUsers(Array.isArray(userData) ? userData : []);
+    setDepartments(Array.isArray(departmentData) ? departmentData : []);
+    setBuildings(Array.isArray(buildingData) ? buildingData : []);
+    setBlocks(Array.isArray(blockData) ? blockData : []);
+    setFloors(Array.isArray(floorData) ? floorData : []);
+    setRooms(Array.isArray(roomData) ? roomData : []);
+  };
+
+  useEffect(() => {
+    void refreshLookups();
+  }, []);
+
+  const getAssigneeLabel = (item: any) => {
+    if (item?.assignee_type === 'Department') {
+      return departments.find(department => idsMatch(department.id, item.department_id))?.name || 'Department not found';
+    }
+    const official = users.find(user => idsMatch(user.id, item?.official_user_id));
+    return official ? `${official.full_name}${official.designation ? ` — ${official.designation}` : official.role ? ` — ${official.role}` : ''}` : 'Official not found';
+  };
+
+  const getLocationLabel = (item: any) => {
+    const building = buildings.find(entry => idsMatch(entry.id, item?.building_id));
+    const block = blocks.find(entry => idsMatch(entry.id, item?.block_id));
+    const floor = floors.find(entry => idsMatch(entry.id, item?.floor_id));
+    const room = rooms.find(entry => idsMatch(entry.id, item?.room_id));
+    if (item?.scope_type === 'Room') return room ? getRoomDisplayLabel(room, rooms) : 'Room not found';
+    if (item?.scope_type === 'Floor') return floor ? getFloorDisplayLabel(floor, blocks, buildings) : 'Floor not found';
+    if (item?.scope_type === 'Block') return block ? getBlockDisplayLabel(block, building) : 'Block not found';
+    return building?.name || 'Building not found';
+  };
+
+  const fields = [
+    { key: 'assignee_type', label: 'Assign To', type: 'select', options: ['Official', 'Department'], onChange: (next: any) => ({ ...next, official_user_id: '', department_id: '' }) },
+    { key: 'assignee', label: 'Assignee', tableOnly: true, render: getAssigneeLabel },
+    {
+      key: 'official_user_id',
+      label: 'Official',
+      type: 'select',
+      options: users.slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '')).map(user => ({ value: user.id, label: `${user.full_name}${user.designation ? ` — ${user.designation}` : user.role ? ` — ${user.role}` : ''}` })),
+      show: (formData: any) => formData.assignee_type === 'Official',
+    },
+    {
+      key: 'department_id',
+      label: 'Department',
+      type: 'select',
+      options: departments.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '')).map(department => ({ value: department.id, label: department.name })),
+      show: (formData: any) => formData.assignee_type === 'Department',
+    },
+    { key: 'scope_type', label: 'Assignment Scope', type: 'select', options: ['Building', 'Block', 'Floor', 'Room'], onChange: (next: any) => ({ ...next, building_id: '', block_id: '', floor_id: '', room_id: '' }) },
+    {
+      key: 'building_id',
+      label: 'Building',
+      type: 'select',
+      options: buildings.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '')).map(building => ({ value: building.id, label: building.name })),
+      show: (formData: any) => ['Building', 'Block', 'Floor', 'Room'].includes(formData.scope_type),
+      required: (formData: any) => formData.scope_type === 'Building',
+      onChange: (next: any, value: any) => ({ ...next, building_id: value, block_id: '', floor_id: '', room_id: '' }),
+    },
+    {
+      key: 'block_id',
+      label: 'Block / Direct Floors',
+      type: 'select',
+      options: (formData: any) => blocks.filter(block => idsMatch(block.building_id, formData.building_id)).map(block => ({ value: block.id, label: getBlockDisplayLabel(block, buildings.find(building => idsMatch(building.id, block.building_id))) })),
+      show: (formData: any) => ['Block', 'Floor', 'Room'].includes(formData.scope_type),
+      disabled: (formData: any) => !formData.building_id,
+      onChange: (next: any, value: any) => ({ ...next, block_id: value, floor_id: '', room_id: '' }),
+    },
+    {
+      key: 'floor_id',
+      label: 'Floor',
+      type: 'select',
+      options: (formData: any) => floors.filter(floor => idsMatch(floor.block_id, formData.block_id)).map(floor => ({ value: floor.id, label: getFloorDisplayLabel(floor, blocks, buildings) })),
+      show: (formData: any) => ['Floor', 'Room'].includes(formData.scope_type),
+      disabled: (formData: any) => !formData.block_id,
+      onChange: (next: any, value: any) => ({ ...next, floor_id: value, room_id: '' }),
+    },
+    {
+      key: 'room_id',
+      label: 'Room',
+      type: 'select',
+      options: (formData: any) => rooms.filter(room => idsMatch(room.floor_id, formData.floor_id)).map(room => ({ value: room.id, label: getRoomDisplayLabel(room, rooms) })),
+      show: (formData: any) => formData.scope_type === 'Room',
+      disabled: (formData: any) => !formData.floor_id,
+    },
+    { key: 'location', label: 'Assigned Space', tableOnly: true, render: getLocationLabel },
+    { key: 'assignment_role', label: 'Assignment Role', type: 'select', options: ['Primary Office', 'Additional Office', 'Department Space', 'Operational Owner'], required: false },
+    { key: 'use_mode', label: 'Use Mode', type: 'select', options: ['Administrative', 'Exclusive', 'Shared'], initialValue: 'Administrative' },
+    { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Ended'], initialValue: 'Active' },
+    { key: 'start_date', label: 'Start Date', type: 'date', required: false, render: (item: any) => formatDisplayDate(item.start_date) || '-' },
+    { key: 'end_date', label: 'End Date', type: 'date', required: false, render: (item: any) => formatDisplayDate(item.end_date) || '-' },
+    { key: 'notes', label: 'Notes', type: 'textarea', required: false, fullWidth: true, rows: 3 },
+  ];
+
+  const prepareSubmitData = (data: any) => ({
+    ...data,
+    official_user_id: data.assignee_type === 'Official' ? data.official_user_id || null : null,
+    department_id: data.assignee_type === 'Department' ? data.department_id || null : null,
+    assignment_role: data.assignment_role || (data.assignee_type === 'Official' ? 'Primary Office' : 'Department Space'),
+    use_mode: data.use_mode || 'Administrative',
+    status: data.status || 'Active',
+    start_date: data.start_date || null,
+    end_date: data.end_date || null,
+    notes: data.notes?.toString().trim() || null,
+  });
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-indigo-100 bg-indigo-50 px-5 py-4 text-sm text-indigo-950">
+        Assign an official to an office/cabin or a department to a building, block, floor, or room. These assignments record ownership and responsibility only; they do not change room type, booking eligibility, or current occupancy.
+      </div>
+      <GenericCRUD
+        type="Space Assignment"
+        fields={fields}
+        apiPath="/api/space_assignments"
+        prepareSubmitData={prepareSubmitData}
+        onDataChanged={refreshLookups}
+        initialFormData={{ assignee_type: 'Official', scope_type: 'Room', use_mode: 'Administrative', status: 'Active' }}
+      />
+    </div>
+  );
 }
 
 function EquipmentManagement() {
