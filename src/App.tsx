@@ -4605,6 +4605,9 @@ function Sidebar() {
   const menuItems = [
     { name: 'Dashboard', icon: LayoutDashboard, path: '/', roles: ['Administrator', 'Admin', 'Master Admin', 'Faculty', 'HOD', 'Dean', 'Timetable Coordinator', 'Event Coordinator', 'Dean (P&M)', 'Deputy Dean (P&M)', 'Maintenance Staff', 'Infrastructure Manager', ...executiveMenuRoles] },
     { name: 'User Management', icon: Users, path: '/users', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
+    { name: 'Application Role Catalog', icon: Users, path: '/role-catalog', roles: ['Administrator', 'Admin', 'Master Admin'] },
+    { name: 'Designation Catalog', icon: Users, path: '/designation-catalog', roles: ['Administrator', 'Admin', 'Master Admin'] },
+    { name: 'Room Classification Catalog', icon: DoorOpen, path: '/room-classification-catalog', roles: ['Administrator', 'Admin', 'Master Admin'] },
     { name: 'Campus Management', icon: Globe, path: '/campuses', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
     { name: 'Building Management', icon: Building2, path: '/buildings', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
     { name: 'Block Management', icon: Layers, path: '/blocks', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
@@ -5308,6 +5311,9 @@ export default function App() {
           } />
 
           <Route path="/users" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)']}><Layout title="User Management"><UserManagement /></Layout></ProtectedRoute>} />
+          <Route path="/role-catalog" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="Application Role Catalog"><RoleCatalogManagement /></Layout></ProtectedRoute>} />
+          <Route path="/designation-catalog" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="Designation Catalog"><DesignationCatalogManagement /></Layout></ProtectedRoute>} />
+          <Route path="/room-classification-catalog" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="Room Classification Catalog"><RoomClassificationCatalogManagement /></Layout></ProtectedRoute>} />
           <Route path="/hods" element={
             <ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)']}>
               <Layout title="HOD Management">
@@ -9364,24 +9370,34 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
   const { user } = useAuth();
   const [schools, setSchools] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
+  const [customRoles, setCustomRoles] = useState<any[]>([]);
   useEffect(() => {
-    fetchSharedLookupJsons(['/api/schools', '/api/departments'])
-      .then(([schoolData, departmentData]) => {
+    fetchSharedLookupJsons(['/api/schools', '/api/departments', '/api/custom_roles'])
+      .then(([schoolData, departmentData, customRoleData]) => {
         setSchools(Array.isArray(schoolData) ? schoolData : []);
         setDepartments(Array.isArray(departmentData) ? departmentData : []);
+        setCustomRoles(Array.isArray(customRoleData) ? customRoleData : []);
       })
       .catch(() => {
         setSchools([]);
         setDepartments([]);
+        setCustomRoles([]);
       });
   }, []);
 
   const parseSelectionValues = (value: any) =>
     value?.toString().split(',').map((item: string) => item.trim()).filter(Boolean) || [];
   const userManagementPolicy = getUserManagementPolicy(user?.role);
+  const activeCustomRoleOptions = customRoles
+    .filter((role: any) => role?.status === 'Active' && role?.role_name)
+    .map((role: any) => role.role_name.toString().trim())
+    .filter(Boolean);
   const manageableRoleOptions = fixedRole
     ? (userManagementPolicy?.creatableRoles.includes(fixedRole) ? [fixedRole] : [])
-    : userManagementPolicy?.creatableRoles || [];
+    : Array.from(new Set([
+        ...(userManagementPolicy?.creatableRoles || []),
+        ...(isAdminRole(user?.role) ? activeCustomRoleOptions : []),
+      ])).sort((a, b) => a.localeCompare(b));
   const actorDepartmentIds = getAssignedDepartmentIdsForUser(user)
     .map((departmentId: any) => departmentId?.toString?.() || '')
     .filter(Boolean);
@@ -9666,6 +9682,208 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
         </Link>
       ) : null}
     />
+  );
+}
+
+function RoleCatalogManagement() {
+  const fields = [
+    {
+      key: 'role_name',
+      label: 'Role Name',
+      readOnly: (_formData: any, editingItem: any) => !!editingItem,
+      placeholder: 'Example: Chief Innovation Officer',
+    },
+    {
+      key: 'category',
+      label: 'Category',
+      type: 'select',
+      options: ['Leadership', 'Academic', 'Administration', 'Operations', 'Student Services', 'Technology', 'Other'],
+    },
+    { key: 'description', label: 'Description', type: 'textarea', required: false, fullWidth: true, rows: 3 },
+    { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Inactive'] },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950">
+        Create future university designations here instead of typing roles freely in user records. Built-in roles remain protected. A custom role name is permanent after creation; use Active or Inactive to preserve history for existing users.
+      </div>
+      <GenericCRUD
+        type="Custom Role"
+        fields={fields}
+        apiPath="/api/custom_roles"
+        initialFormData={{ category: 'Other', status: 'Active' }}
+        allowReset={false}
+      />
+    </div>
+  );
+}
+
+function CatalogMasterImport({ kind, onImported }: { kind: 'room' | 'designation', onImported: () => Promise<void> | void }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const handleFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setMessage(null);
+    setIsImporting(true);
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const rows = (sheetName: string) => {
+        const sheet = workbook.Sheets[sheetName];
+        if (!sheet) throw new Error(`Missing required sheet: ${sheetName}.`);
+        return XLSX.utils.sheet_to_json<any>(sheet, { defval: '' });
+      };
+
+      const endpoint = kind === 'room'
+        ? '/api/room-classification-catalog/import'
+        : '/api/designation-catalog/import';
+      const payload = kind === 'room'
+        ? {
+            categories: rows('Usage_Category_Master').map(row => row['Usage_Category']),
+            types: rows('Room_Type_Master').map(row => row['Room_Type_Name']),
+            mappings: rows('Category_Room_Mapping').map(row => ({ category: row['Usage_Category'], type: row['Room_Type_Name'] })),
+          }
+        : {
+            categories: rows('Functional_Category_Master').map(row => row['Functional_Category']),
+            designations: rows('Designation_Master').map(row => ({ name: row['Designation_Name'], roleNature: row['Role_Nature'] })),
+            mappings: rows('Category_Designation_Mapping').map(row => ({ category: row['Functional_Category'], designation: row['Designation_Name'] })),
+          };
+      const result = await apiJson(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      await onImported();
+      const recordLabel = kind === 'room' ? 'room types' : 'designations';
+      setMessage({ type: 'success', text: `Imported ${result.categories} categories, ${result.types ?? result.designations} ${recordLabel}, and ${result.mappings} mappings. Existing catalog records were updated, not duplicated.` });
+    } catch (error: any) {
+      setMessage({ type: 'error', text: error?.message || 'Catalog import failed. Confirm that the selected master workbook has the required sheets.' });
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const masterName = kind === 'room' ? 'D03 Room Classification Master' : 'D04 Personnel Designation Master';
+  return (
+    <div className="rounded-2xl border border-indigo-200 bg-indigo-50 px-5 py-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h3 className="font-semibold text-indigo-950">Import approved master catalog</h3>
+          <p className="mt-1 text-sm text-indigo-900">Select the approved {masterName} workbook. This activates catalog values and mappings only; it does not create users, grant permissions, or assign rooms.</p>
+        </div>
+        <input ref={inputRef} type="file" accept=".xlsx" className="hidden" onChange={handleFile} />
+        <button type="button" disabled={isImporting} onClick={() => inputRef.current?.click()} className="inline-flex items-center justify-center rounded-xl bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-60">
+          {isImporting ? 'Importing…' : `Import ${kind === 'room' ? 'D03' : 'D04'} Master`}
+        </button>
+      </div>
+      {message && <p className={`mt-3 text-sm ${message.type === 'success' ? 'text-emerald-800' : 'text-red-700'}`}>{message.text}</p>}
+    </div>
+  );
+}
+
+function DesignationCatalogManagement() {
+  const [categories, setCategories] = useState<any[]>([]);
+  const [designations, setDesignations] = useState<any[]>([]);
+
+  const refreshLookups = async () => {
+    invalidateSharedLookupCache(['/api/functional_categories', '/api/personnel_designations', '/api/designation_category_mappings']);
+    const [categoryData, designationData] = await fetchSharedLookupJsons(['/api/functional_categories', '/api/personnel_designations']);
+    setCategories(Array.isArray(categoryData) ? categoryData : []);
+    setDesignations(Array.isArray(designationData) ? designationData : []);
+  };
+  useEffect(() => { refreshLookups(); }, []);
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-950">
+        Manage university designations independently from login roles. Creating or importing a designation does not create an account or grant application access.
+      </div>
+      <CatalogMasterImport kind="designation" onImported={refreshLookups} />
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <GenericCRUD type="Functional Category" fields={[
+          { key: 'category_name', label: 'Functional Category' },
+          { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
+          { key: 'description', label: 'Description', type: 'textarea', required: false, fullWidth: true },
+        ]} apiPath="/api/functional_categories" initialFormData={{ status: 'Draft' }} onDataChanged={refreshLookups} />
+        <GenericCRUD type="Personnel Designation" fields={[
+          { key: 'designation_name', label: 'Designation' },
+          { key: 'role_nature', label: 'Role Nature', required: false },
+          { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
+          { key: 'description', label: 'Description', type: 'textarea', required: false, fullWidth: true },
+        ]} apiPath="/api/personnel_designations" initialFormData={{ status: 'Draft' }} onDataChanged={refreshLookups} />
+      </div>
+      <GenericCRUD type="Designation - Functional Category Mapping" fields={[
+        { key: 'designation_id', label: 'Designation', type: 'select', options: designations.map(item => ({ value: item.id, label: `${item.designation_name} (${item.status})` })) },
+        { key: 'functional_category_id', label: 'Functional Category', type: 'select', options: categories.map(item => ({ value: item.id, label: `${item.category_name} (${item.status})` })) },
+        { key: 'is_primary', label: 'Default Category', type: 'select', options: [{ value: '1', label: 'Yes' }, { value: '0', label: 'No' }] },
+        { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
+      ]} apiPath="/api/designation_category_mappings" initialFormData={{ status: 'Draft', is_primary: '0' }} prepareFormData={(item: any) => ({ ...item, designation_id: item.designation_id?.toString() || '', functional_category_id: item.functional_category_id?.toString() || '', is_primary: item.is_primary ? '1' : '0' })} prepareSubmitData={(data: any) => ({ ...data, designation_id: Number(data.designation_id), functional_category_id: Number(data.functional_category_id), is_primary: data.is_primary === '1' ? 1 : 0 })} onDataChanged={refreshLookups} />
+    </div>
+  );
+}
+
+function RoomClassificationCatalogManagement() {
+  const [roomTypes, setRoomTypes] = useState<any[]>([]);
+  const [usageCategories, setUsageCategories] = useState<any[]>([]);
+
+  const refreshLookups = async () => {
+    invalidateSharedLookupCache(['/api/room_type_catalog', '/api/room_usage_categories', '/api/room_type_usage_mappings']);
+    const [typeData, categoryData] = await fetchSharedLookupJsons(['/api/room_type_catalog', '/api/room_usage_categories']);
+    setRoomTypes(Array.isArray(typeData) ? typeData : []);
+    setUsageCategories(Array.isArray(categoryData) ? categoryData : []);
+  };
+
+  useEffect(() => { refreshLookups(); }, []);
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-950">
+        Manage physical room types and their allowed usage categories here. This catalogue does not assign people to rooms; use Space & Official Assignments after a room is created and verified.
+      </div>
+      <CatalogMasterImport kind="room" onImported={refreshLookups} />
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <GenericCRUD
+          type="Usage Category"
+          fields={[
+            { key: 'category_name', label: 'Usage Category' },
+            { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
+            { key: 'description', label: 'Description', type: 'textarea', required: false, fullWidth: true },
+          ]}
+          apiPath="/api/room_usage_categories"
+          initialFormData={{ status: 'Draft' }}
+          onDataChanged={refreshLookups}
+        />
+        <GenericCRUD
+          type="Physical Room Type"
+          fields={[
+            { key: 'type_name', label: 'Room Type', placeholder: 'Example: Chancellor Office' },
+            { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
+            { key: 'description', label: 'Description', type: 'textarea', required: false, fullWidth: true },
+          ]}
+          apiPath="/api/room_type_catalog"
+          initialFormData={{ status: 'Draft' }}
+          onDataChanged={refreshLookups}
+        />
+      </div>
+      <GenericCRUD
+        type="Room Type - Usage Category Mapping"
+        fields={[
+          { key: 'room_type_id', label: 'Room Type', type: 'select', options: roomTypes.map(item => ({ value: item.id, label: `${item.type_name} (${item.status})` })) },
+          { key: 'usage_category_id', label: 'Allowed Usage Category', type: 'select', options: usageCategories.map(item => ({ value: item.id, label: `${item.category_name} (${item.status})` })) },
+          { key: 'is_primary', label: 'Default Category', type: 'select', options: [{ value: '1', label: 'Yes' }, { value: '0', label: 'No' }] },
+          { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
+        ]}
+        apiPath="/api/room_type_usage_mappings"
+        initialFormData={{ status: 'Draft', is_primary: '0' }}
+        prepareFormData={(item: any) => ({ ...item, room_type_id: item.room_type_id?.toString() || '', usage_category_id: item.usage_category_id?.toString() || '', is_primary: item.is_primary ? '1' : '0' })}
+        prepareSubmitData={(data: any) => ({ ...data, room_type_id: Number(data.room_type_id), usage_category_id: Number(data.usage_category_id), is_primary: data.is_primary === '1' ? 1 : 0 })}
+        onDataChanged={refreshLookups}
+      />
+    </div>
   );
 }
 
@@ -10309,6 +10527,9 @@ function RoomManagement() {
   const [buildings, setBuildings] = useState<any[]>([]);
   const [rooms, setRooms] = useState<any[]>([]);
   const [cameras, setCameras] = useState<any[]>([]);
+  const [catalogRoomTypes, setCatalogRoomTypes] = useState<any[]>([]);
+  const [catalogUsageCategories, setCatalogUsageCategories] = useState<any[]>([]);
+  const [catalogMappings, setCatalogMappings] = useState<any[]>([]);
   const [roomFilters, setRoomFilters] = useState({
     campus_id: '',
     building_id: '',
@@ -10322,7 +10543,7 @@ function RoomManagement() {
   };
 
   useEffect(() => {
-    invalidateSharedLookupCache(['/api/campuses', '/api/floors', '/api/blocks', '/api/buildings', '/api/rooms', '/api/cameras']);
+    invalidateSharedLookupCache(['/api/campuses', '/api/floors', '/api/blocks', '/api/buildings', '/api/rooms', '/api/cameras', '/api/room_type_catalog', '/api/room_usage_categories', '/api/room_type_usage_mappings']);
     fetchSharedLookupJsons(['/api/campuses', '/api/floors', '/api/blocks', '/api/buildings']).then(([campusData, floorData, blockData, buildingData]) => {
       setCampuses(Array.isArray(campusData) ? campusData : []);
       setFloors(Array.isArray(floorData) ? floorData : []);
@@ -10331,6 +10552,11 @@ function RoomManagement() {
     });
     refreshRooms();
     fetchSharedLookupJson('/api/cameras').then(data => setCameras(Array.isArray(data) ? data : []));
+    fetchSharedLookupJsons(['/api/room_type_catalog', '/api/room_usage_categories', '/api/room_type_usage_mappings']).then(([typeData, categoryData, mappingData]) => {
+      setCatalogRoomTypes(Array.isArray(typeData) ? typeData : []);
+      setCatalogUsageCategories(Array.isArray(categoryData) ? categoryData : []);
+      setCatalogMappings(Array.isArray(mappingData) ? mappingData : []);
+    });
   }, []);
 
   const getRoomLocation = (room: any) => {
@@ -10573,6 +10799,26 @@ function RoomManagement() {
     return payload;
   };
 
+  const activeCatalogRoomTypes = catalogRoomTypes.filter(item => item.status === 'Active');
+  const activeCatalogUsageCategories = catalogUsageCategories.filter(item => item.status === 'Active');
+  const roomTypeOptions = activeCatalogRoomTypes.length
+    ? activeCatalogRoomTypes.map(item => item.type_name)
+    : ROOM_TYPE_OPTIONS;
+  const getUsageCategoryOptions = (roomType: string) => {
+    const normalizedType = normalizeLookupValue(roomType);
+    const selectedType = catalogRoomTypes.find(item => normalizeLookupValue(item.type_name) === normalizedType);
+    const mappedCategoryIds = selectedType
+      ? catalogMappings
+          .filter(mapping => mapping.status === 'Active' && idsMatch(mapping.room_type_id, selectedType.id))
+          .map(mapping => mapping.usage_category_id)
+      : [];
+    const mappedCategories = activeCatalogUsageCategories
+      .filter(category => mappedCategoryIds.some(categoryId => idsMatch(categoryId, category.id)))
+      .sort((left, right) => left.category_name.localeCompare(right.category_name))
+      .map(category => category.category_name);
+    return mappedCategories.length ? mappedCategories : USAGE_CATEGORY_OPTIONS;
+  };
+
   const fields = [
     { key: 'room_id', label: 'Room ID' },
     {
@@ -10696,16 +10942,22 @@ function RoomManagement() {
       formLabel: (formData: any) =>
         HIERARCHY_CHILD_ROOM_LAYOUTS.includes(normalizeRoomLayoutValue(formData.room_layout)) ? 'Sub Room Type' : 'Room Type',
       type: 'select',
-      options: ROOM_TYPE_OPTIONS,
-      onChange: (nextData: any, value: string) => ({
+      options: roomTypeOptions,
+      onChange: (nextData: any, value: string) => {
+        const allowedCategories = getUsageCategoryOptions(value);
+        const defaultCategory = allowedCategories.includes(nextData.usage_category)
+          ? nextData.usage_category
+          : (allowedCategories[0] || normalizeUsageCategoryValue('', value));
+        return ({
         ...nextData,
-        usage_category: normalizeUsageCategoryValue('', value),
+        usage_category: defaultCategory,
         lab_name: normalizeRoomTypeValue(value) === 'Lab' ? nextData.lab_name : '',
         sub_lab_name: normalizeRoomTypeValue(value) === 'Lab' ? nextData.sub_lab_name : '',
         restroom_type: normalizeRoomTypeValue(value) === 'Restroom' ? nextData.restroom_type : '',
         is_bookable: isNonCapacityRoomType(value) ? '0' : nextData.is_bookable,
         capacity: isCapacityRoomType(value) ? nextData.capacity : '',
-      }),
+        });
+      },
       render: (item: any) => HIERARCHY_CHILD_ROOM_LAYOUTS.includes(normalizeRoomLayoutValue(item.room_layout))
         ? '-'
         : getBaseRoomTypeDisplay(item),
@@ -10748,7 +11000,7 @@ function RoomManagement() {
       label: 'Usage Category',
       type: 'select',
       required: false,
-      options: USAGE_CATEGORY_OPTIONS,
+      options: (formData: any) => getUsageCategoryOptions(formData.room_type),
       render: (item: any) => item.usage_category || normalizeUsageCategoryValue('', item.room_type) || '-',
     },
     {
@@ -11401,6 +11653,13 @@ function RoomManagement() {
           rows: [detailHeaders, ...group.rooms.map(room => detailRows[roomsInBuilding.indexOf(room)])],
           headerRowCount: 1,
         }));
+      // A direct-floor building uses an internal placeholder block solely to
+      // preserve the Building → Floor relationship. It is not a physical block
+      // and must not create a duplicate Block Summary report.
+      const hasPhysicalBlocks = blockInventoryGroups.some(group =>
+        group.block && !isImplicitBuildingBlock(group.block, group.building)
+      );
+      const reportHasBlockSummary = hasPhysicalBlocks;
 
       if (format === 'visual') {
         const workbook = await createExcelWorkbook();
@@ -11441,23 +11700,34 @@ function RoomManagement() {
         dashboard.getRow(4).height = 28;
         dashboard.getRow(5).height = 28;
         dashboard.getRow(6).height = 28;
-        dashboard.getCell('A8').value = { text: 'Open Block Summary', hyperlink: "#'Block Summary'!A1" };
-        dashboard.getCell('D8').value = { text: 'Open Floor Summary', hyperlink: "#'Floor Summary'!A1" };
-        dashboard.getCell('G8').value = { text: 'Open Complete Data', hyperlink: "#'Complete Data'!A1" };
-        dashboard.getCell('J8').value = { text: 'Open Cross Validation', hyperlink: "#'Cross Validation'!A1" };
-        ['A8', 'D8', 'G8', 'J8'].forEach(address => {
+        const dashboardLinks = reportHasBlockSummary
+          ? [
+              ['A8', 'Open Block Summary', "#'Block Summary'!A1"],
+              ['D8', 'Open Floor Summary', "#'Floor Summary'!A1"],
+              ['G8', 'Open Complete Data', "#'Complete Data'!A1"],
+              ['J8', 'Open Cross Validation', "#'Cross Validation'!A1"],
+            ]
+          : [
+              ['A8', 'Open Floor Summary', "#'Floor Summary'!A1"],
+              ['D8', 'Open Complete Data', "#'Complete Data'!A1"],
+              ['G8', 'Open Cross Validation', "#'Cross Validation'!A1"],
+            ];
+        dashboardLinks.forEach(([address, text, hyperlink]) => {
+          dashboard.getCell(address).value = { text, hyperlink };
           dashboard.getCell(address).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
         });
-        dashboard.getCell('A10').value = 'Block drill-down';
-        dashboard.getCell('A10').font = { bold: true, size: 13, color: { argb: 'FF0F172A' } };
-        dashboard.getCell('A11').value = 'Block / Direct Floors';
-        dashboard.getCell('B11').value = 'Rooms / Spaces';
-        dashboard.getCell('C11').value = 'Open block summary';
-        ['A11', 'B11', 'C11'].forEach(address => {
-          dashboard.getCell(address).font = { bold: true, color: { argb: 'FFFFFFFF' } };
-          dashboard.getCell(address).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF334155' } };
-        });
-        dashboard.getCell('B11').alignment = { horizontal: 'center', vertical: 'middle' };
+        if (reportHasBlockSummary) {
+          dashboard.getCell('A10').value = 'Block drill-down';
+          dashboard.getCell('A10').font = { bold: true, size: 13, color: { argb: 'FF0F172A' } };
+          dashboard.getCell('A11').value = 'Block';
+          dashboard.getCell('B11').value = 'Rooms / Spaces';
+          dashboard.getCell('C11').value = 'Open block summary';
+          ['A11', 'B11', 'C11'].forEach(address => {
+            dashboard.getCell(address).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+            dashboard.getCell(address).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF334155' } };
+          });
+          dashboard.getCell('B11').alignment = { horizontal: 'center', vertical: 'middle' };
+        }
 
         const addDashboardTable = (worksheet: ExcelWorksheet, startRow: number, title: string, headers: string[], rows: any[][], dataBarColumn?: number, startColumn = 1) => {
           const endColumn = Math.max(headers.length, 1);
@@ -11666,6 +11936,8 @@ function RoomManagement() {
           return sheet;
         };
 
+        const blockSummarySectionRows = new Map<string, number>();
+        if (reportHasBlockSummary) {
         const addInlineBlockVisualSummary = (group: { label: string; rooms: any[] }, startRow: number, detailSheetName: string) => {
           const scopedRooms = group.rooms.filter(isIncludedInPhysicalRoomCount);
           blockSummarySheet.mergeCells(startRow, 1, startRow, 12);
@@ -11814,13 +12086,13 @@ function RoomManagement() {
         });
         blockSummarySheet.views = [{ state: 'frozen', ySplit: 9 + blockInventoryGroups.length, showGridLines: false }];
         blockSummarySheet.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
-        const blockSummarySectionRows = new Map<string, number>();
         let nextBlockSectionRow = 14 + blockInventoryGroups.length;
         blockInventoryGroups.forEach(group => {
           const detailSheetName = getUniqueWorkbookSheetName(workbook, `Block - ${group.label}`);
           blockSummarySectionRows.set(group.label, nextBlockSectionRow);
           nextBlockSectionRow = addInlineBlockVisualSummary(group, nextBlockSectionRow, detailSheetName);
         });
+        }
         const floorSummarySheet = workbook.addWorksheet('Floor Summary');
         floorSummarySheet.mergeCells('A1:L1');
         floorSummarySheet.getCell('A1').value = `${selectedBuilding.name} — Floor Inventory Summary`;
@@ -12008,7 +12280,7 @@ function RoomManagement() {
             row.getCell(column).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
           });
         });
-        blockInventoryGroups.forEach((group, index) => {
+        if (reportHasBlockSummary) blockInventoryGroups.forEach((group, index) => {
           const row = index + 12;
           const sectionRow = blockSummarySectionRows.get(group.label);
           dashboard.getCell(row, 1).value = sectionRow ? { text: group.label, hyperlink: `#'Block Summary'!A${sectionRow}` } : group.label;
@@ -12017,7 +12289,7 @@ function RoomManagement() {
           dashboard.getCell(row, 3).value = 'Open block summary';
           if (sectionRow) dashboard.getCell(row, 3).value = { text: 'Open block summary', hyperlink: `#'Block Summary'!A${sectionRow}` };
         });
-        blockInventoryGroups.forEach((group, index) => {
+        if (reportHasBlockSummary) blockInventoryGroups.forEach((group, index) => {
           const sectionRow = blockSummarySectionRows.get(group.label);
           if (sectionRow) {
             blockSummarySheet.getCell(index + 10, 9).value = { text: 'Open block summary', hyperlink: `#'Block Summary'!A${sectionRow}` };
@@ -12040,7 +12312,7 @@ function RoomManagement() {
 
       await exportStyledWorkbook(`${selectedBuilding.name}_Room_Inventory.xlsx`, [
         { name: 'Summary', rows: summaryRows, headerRowCount: 1 },
-        { name: 'Block Summary', rows: blockSummaryRows, headerRowCount: 1 },
+        ...(reportHasBlockSummary ? [{ name: 'Block Summary', rows: blockSummaryRows, headerRowCount: 1 }] : []),
         { name: 'Floor Summary', rows: floorSummaryRows, headerRowCount: 1 },
         { name: 'Complete Data', rows: [detailHeaders, ...detailRows], headerRowCount: 1 },
         {

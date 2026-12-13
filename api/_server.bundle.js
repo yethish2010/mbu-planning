@@ -478,6 +478,76 @@ var getPrimarySchemaSql = (dialect) => {
       created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS custom_roles (
+      id ${idDefinition},
+      role_name TEXT UNIQUE NOT NULL,
+      category TEXT,
+      description TEXT,
+      status TEXT NOT NULL DEFAULT 'Active',
+      created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- These catalogues deliberately do not change existing rooms or user roles.
+    -- They provide controlled master data for future room creation and review.
+    CREATE TABLE IF NOT EXISTS room_usage_categories (
+      id ${idDefinition},
+      category_name TEXT UNIQUE NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Draft',
+      description TEXT,
+      created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS room_type_catalog (
+      id ${idDefinition},
+      type_name TEXT UNIQUE NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Draft',
+      description TEXT,
+      created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS room_type_usage_mappings (
+      id ${idDefinition},
+      room_type_id INTEGER NOT NULL,
+      usage_category_id INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Draft',
+      is_primary INTEGER DEFAULT 0,
+      created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(room_type_id, usage_category_id),
+      FOREIGN KEY(room_type_id) REFERENCES room_type_catalog(id),
+      FOREIGN KEY(usage_category_id) REFERENCES room_usage_categories(id)
+    );
+
+    -- Personnel designations are intentionally separate from application roles.
+    -- A designation may later be assigned to an official without granting login permissions.
+    CREATE TABLE IF NOT EXISTS functional_categories (
+      id ${idDefinition},
+      category_name TEXT UNIQUE NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Draft',
+      description TEXT,
+      created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS personnel_designations (
+      id ${idDefinition},
+      designation_name TEXT UNIQUE NOT NULL,
+      role_nature TEXT,
+      status TEXT NOT NULL DEFAULT 'Draft',
+      description TEXT,
+      created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS designation_category_mappings (
+      id ${idDefinition},
+      designation_id INTEGER NOT NULL,
+      functional_category_id INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Draft',
+      is_primary INTEGER DEFAULT 0,
+      created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(designation_id, functional_category_id),
+      FOREIGN KEY(designation_id) REFERENCES personnel_designations(id),
+      FOREIGN KEY(functional_category_id) REFERENCES functional_categories(id)
+    );
+
     CREATE TABLE IF NOT EXISTS campuses (
       id ${idDefinition},
       campus_id TEXT UNIQUE NOT NULL,
@@ -882,6 +952,7 @@ var getPrimarySchemaSql = (dialect) => {
     CREATE INDEX IF NOT EXISTS idx_space_assignments_room_id ON space_assignments(room_id);
     CREATE INDEX IF NOT EXISTS idx_bookings_room_id ON bookings(room_id);
     CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(date);
+    CREATE INDEX IF NOT EXISTS idx_custom_roles_status ON custom_roles(status);
   `;
 };
 if (process.env.DATABASE_RESET === "true" && (!databaseProvider || databaseProvider.trim().toLowerCase() === "sqlite") && !databaseUrl) {
@@ -903,6 +974,43 @@ var seedAdmin = async () => {
     console.log("Master Admin created: admin@smartcampus.ai / admin123");
   }
 };
+var ROOM_CATALOG_SEED = {
+  Access: ["Entrance", "Main Entrance", "Exit", "Emergency Exit", "Corridor", "Staircase", "Waiting Area"],
+  Administration: ["Admin Office", "DFA Office", "Examination Section", "Reception"],
+  Dining: ["Cafeteria", "Pantry"],
+  Examination: ["Exam Hall", "Placement Assessment Hall", "Examination Section"],
+  Healthcare: ["Medical Room"],
+  "Lab Work": ["Lab", "Computer Lab", "Language Lab", "Research Lab", "Classroom Lab", "Multipurpose Lab", "Workshop", "Studio"],
+  Meeting: ["Meeting Room", "Conference Room", "Board Room"],
+  Multipurpose: ["Multipurpose Room", "Multipurpose Classroom", "Multipurpose Lecture Hall", "Student Activity Room", "Auditorium", "Common Room", "Lounge"],
+  Office: ["Office", "Faculty Room", "Staff Room", "HOD Cabin", "Dean Office", "DFA Office"],
+  Restricted: ["Server Room", "Records Room", "Electrical Room", "Library", "Reading Room"],
+  Restroom: ["Restroom"],
+  Security: ["Security Room"],
+  Sports: ["Sports Room", "Gym"],
+  Storage: ["Store", "Records Room"],
+  Teaching: ["Classroom", "Smart Classroom", "Lecture Hall", "Tutorial Room", "Seminar Hall", "Classroom Lab", "Computer Lab", "Language Lab", "Studio"],
+  Utility: ["Utility", "Maintenance Room", "Electrical Room"]
+};
+var seedRoomClassificationCatalog = async () => {
+  for (const categoryName of Object.keys(ROOM_CATALOG_SEED)) {
+    await db.prepare("INSERT INTO room_usage_categories (category_name, status) VALUES (?, 'Active') ON CONFLICT(category_name) DO NOTHING").run(categoryName);
+  }
+  const typeNames = Array.from(new Set(Object.values(ROOM_CATALOG_SEED).flat()));
+  for (const typeName of typeNames) {
+    await db.prepare("INSERT INTO room_type_catalog (type_name, status) VALUES (?, 'Active') ON CONFLICT(type_name) DO NOTHING").run(typeName);
+  }
+  for (const [categoryName, mappedTypes] of Object.entries(ROOM_CATALOG_SEED)) {
+    const category = await db.prepare("SELECT id FROM room_usage_categories WHERE category_name = ?").get(categoryName);
+    for (const typeName of mappedTypes) {
+      const roomType = await db.prepare("SELECT id FROM room_type_catalog WHERE type_name = ?").get(typeName);
+      if (!category || !roomType) continue;
+      await db.prepare(
+        "INSERT INTO room_type_usage_mappings (room_type_id, usage_category_id, status, is_primary) VALUES (?, ?, 'Active', ?) ON CONFLICT(room_type_id, usage_category_id) DO NOTHING"
+      ).run(roomType.id, category.id, mappedTypes[0] === typeName ? 1 : 0);
+    }
+  }
+};
 try {
   db = await createDatabaseClient({
     databasePath,
@@ -911,6 +1019,7 @@ try {
   });
   await db.exec(getPrimarySchemaSql(db.dialect));
   await seedAdmin();
+  await seedRoomClassificationCatalog();
 } catch (err) {
   dbInitializationError = err?.message || "Database initialization failed";
   console.error("[Smart Campus] Database initialization failed:", dbInitializationError);
@@ -1128,11 +1237,24 @@ var getTargetDepartmentIdsFromUserRecord = async (user) => {
   ].filter(Boolean)));
 };
 var getScopedActorDepartmentIds = (user) => Array.from(getAccessibleDepartmentIdSet(user)).map((departmentId) => departmentId?.toString?.() || "").filter(Boolean);
+var isCustomRole = async (role, activeOnly = false) => {
+  const normalizedRole = normalizeRoleLabel(role);
+  if (!normalizedRole) return false;
+  const record = await db.prepare(
+    `SELECT id FROM custom_roles WHERE LOWER(TRIM(role_name)) = LOWER(TRIM(?))${activeOnly ? " AND status = 'Active'" : ""}`
+  ).get(normalizedRole);
+  return !!record;
+};
+var canManageRoleCatalog = (role) => isAdminRole(role);
+var canManageRoomClassificationCatalog = (role) => isAdminRole(role);
+var canManageDesignationCatalog = (role) => isAdminRole(role);
+var ROOM_CATALOG_TABLES = /* @__PURE__ */ new Set(["room_usage_categories", "room_type_catalog", "room_type_usage_mappings"]);
+var DESIGNATION_CATALOG_TABLES = /* @__PURE__ */ new Set(["functional_categories", "personnel_designations", "designation_category_mappings"]);
 var canActorManageExistingUser = async (actor, targetUser) => {
   const policy = getUserManagementPolicy(actor);
   if (!policy || !targetUser) return false;
   const targetRole = normalizeRoleLabel(targetUser.role);
-  if (!policy.creatableRoleSet.has(targetRole)) return false;
+  if (!policy.creatableRoleSet.has(targetRole) && !(isAdminRole(actor?.role) && await isCustomRole(targetRole))) return false;
   if (!policy.scopedToDepartment) return true;
   const actorDepartmentIds = getScopedActorDepartmentIds(actor);
   const targetDepartmentIds = await getTargetDepartmentIdsFromUserRecord(targetUser);
@@ -1144,7 +1266,8 @@ var assertActorCanManageUserPayload = async (actor, payload, existingUser) => {
     throw new Error("You do not have permission to manage users.");
   }
   const targetRole = normalizeRoleLabel(payload?.role || existingUser?.role);
-  if (!policy.creatableRoleSet.has(targetRole)) {
+  const keepsExistingRole = !!existingUser && normalizeRoleLabel(existingUser.role) === targetRole;
+  if (!policy.creatableRoleSet.has(targetRole) && !(isAdminRole(actor?.role) && await isCustomRole(targetRole, !keepsExistingRole))) {
     throw new Error("You can only create or manage subordinate roles allowed for your account.");
   }
   if (!policy.scopedToDepartment) return;
@@ -5520,6 +5643,91 @@ var applyBookingQueryFilters = (bookings, query) => {
   });
 };
 await backfillNotificationsIfEmpty();
+var textCatalogValue = (value) => value?.toString().trim().replace(/\s+/g, " ") || "";
+app.post("/api/room-classification-catalog/import", authenticate, async (req, res) => {
+  if (!canManageRoomClassificationCatalog(req.user?.role)) {
+    return res.status(403).json({ error: "Only Admin or Master Admin can import the room classification catalog." });
+  }
+  const categories = Array.from(new Set((Array.isArray(req.body?.categories) ? req.body.categories : []).map(textCatalogValue).filter(Boolean)));
+  const types = Array.from(new Set((Array.isArray(req.body?.types) ? req.body.types : []).map(textCatalogValue).filter(Boolean)));
+  const mappings = (Array.isArray(req.body?.mappings) ? req.body.mappings : []).map((item) => ({ category: textCatalogValue(item?.category), type: textCatalogValue(item?.type) })).filter((item) => item.category && item.type);
+  if (categories.length === 0 || types.length === 0 || mappings.length === 0) {
+    return res.status(400).json({ error: "The D03 workbook must provide usage categories, room types, and category-to-room-type mappings." });
+  }
+  if (categories.length > 500 || types.length > 5e3 || mappings.length > 1e4) {
+    return res.status(400).json({ error: "The catalog import exceeds the permitted workbook size." });
+  }
+  try {
+    const result = await db.transaction(async (transactionDb) => {
+      const insertCategory = transactionDb.prepare("INSERT INTO room_usage_categories (category_name, status) VALUES (?, 'Active') ON CONFLICT(category_name) DO UPDATE SET status = 'Active'");
+      const insertType = transactionDb.prepare("INSERT INTO room_type_catalog (type_name, status) VALUES (?, 'Active') ON CONFLICT(type_name) DO UPDATE SET status = 'Active'");
+      for (const category of categories) await insertCategory.run(category);
+      for (const type of types) await insertType.run(type);
+      const categoryRows = await transactionDb.prepare("SELECT id, category_name FROM room_usage_categories").all();
+      const typeRows = await transactionDb.prepare("SELECT id, type_name FROM room_type_catalog").all();
+      const categoryByName = new Map(categoryRows.map((row) => [textCatalogValue(row.category_name).toLowerCase(), row.id]));
+      const typeByName = new Map(typeRows.map((row) => [textCatalogValue(row.type_name).toLowerCase(), row.id]));
+      const insertMapping = transactionDb.prepare("INSERT INTO room_type_usage_mappings (room_type_id, usage_category_id, status, is_primary) VALUES (?, ?, 'Active', 0) ON CONFLICT(room_type_id, usage_category_id) DO UPDATE SET status = 'Active'");
+      let importedMappings = 0;
+      for (const mapping of mappings) {
+        const categoryId = categoryByName.get(mapping.category.toLowerCase());
+        const typeId = typeByName.get(mapping.type.toLowerCase());
+        if (!categoryId || !typeId) continue;
+        await insertMapping.run(typeId, categoryId);
+        importedMappings += 1;
+      }
+      return { categories: categories.length, types: types.length, mappings: importedMappings };
+    });
+    bustServerCache("room_usage_categories");
+    bustServerCache("room_type_catalog");
+    bustServerCache("room_type_usage_mappings");
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Room classification import failed." });
+  }
+});
+app.post("/api/designation-catalog/import", authenticate, async (req, res) => {
+  if (!canManageDesignationCatalog(req.user?.role)) {
+    return res.status(403).json({ error: "Only Admin or Master Admin can import the designation catalog." });
+  }
+  const categories = Array.from(new Set((Array.isArray(req.body?.categories) ? req.body.categories : []).map(textCatalogValue).filter(Boolean)));
+  const designations = (Array.isArray(req.body?.designations) ? req.body.designations : []).map((item) => ({ name: textCatalogValue(item?.name), roleNature: textCatalogValue(item?.roleNature) })).filter((item) => item.name);
+  const mappings = (Array.isArray(req.body?.mappings) ? req.body.mappings : []).map((item) => ({ category: textCatalogValue(item?.category), designation: textCatalogValue(item?.designation) })).filter((item) => item.category && item.designation);
+  if (categories.length === 0 || designations.length === 0 || mappings.length === 0) {
+    return res.status(400).json({ error: "The D04 workbook must provide functional categories, designations, and category-to-designation mappings." });
+  }
+  if (categories.length > 500 || designations.length > 5e3 || mappings.length > 1e4) {
+    return res.status(400).json({ error: "The designation import exceeds the permitted workbook size." });
+  }
+  try {
+    const result = await db.transaction(async (transactionDb) => {
+      const insertCategory = transactionDb.prepare("INSERT INTO functional_categories (category_name, status) VALUES (?, 'Active') ON CONFLICT(category_name) DO UPDATE SET status = 'Active'");
+      const insertDesignation = transactionDb.prepare("INSERT INTO personnel_designations (designation_name, role_nature, status) VALUES (?, ?, 'Active') ON CONFLICT(designation_name) DO UPDATE SET role_nature = EXCLUDED.role_nature, status = 'Active'");
+      for (const category of categories) await insertCategory.run(category);
+      for (const designation of designations) await insertDesignation.run(designation.name, designation.roleNature || null);
+      const categoryRows = await transactionDb.prepare("SELECT id, category_name FROM functional_categories").all();
+      const designationRows = await transactionDb.prepare("SELECT id, designation_name FROM personnel_designations").all();
+      const categoryByName = new Map(categoryRows.map((row) => [textCatalogValue(row.category_name).toLowerCase(), row.id]));
+      const designationByName = new Map(designationRows.map((row) => [textCatalogValue(row.designation_name).toLowerCase(), row.id]));
+      const insertMapping = transactionDb.prepare("INSERT INTO designation_category_mappings (designation_id, functional_category_id, status, is_primary) VALUES (?, ?, 'Active', 0) ON CONFLICT(designation_id, functional_category_id) DO UPDATE SET status = 'Active'");
+      let importedMappings = 0;
+      for (const mapping of mappings) {
+        const categoryId = categoryByName.get(mapping.category.toLowerCase());
+        const designationId = designationByName.get(mapping.designation.toLowerCase());
+        if (!categoryId || !designationId) continue;
+        await insertMapping.run(designationId, categoryId);
+        importedMappings += 1;
+      }
+      return { categories: categories.length, designations: designations.length, mappings: importedMappings };
+    });
+    bustServerCache("functional_categories");
+    bustServerCache("personnel_designations");
+    bustServerCache("designation_category_mappings");
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Designation catalog import failed." });
+  }
+});
 var createCrudRoutes = (tableName, idField = "id") => {
   app.get(`/api/${tableName}`, authenticate, async (req, res) => {
     try {
@@ -6093,6 +6301,15 @@ var createCrudRoutes = (tableName, idField = "id") => {
     if (tableName === "space_assignments" && !canManageSpaceAssignments(req.user?.role)) {
       return res.status(403).json({ error: "You do not have permission to manage official or department space assignments." });
     }
+    if (tableName === "custom_roles" && !canManageRoleCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can manage the role catalog." });
+    }
+    if (ROOM_CATALOG_TABLES.has(tableName) && !canManageRoomClassificationCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can manage the room classification catalog." });
+    }
+    if (DESIGNATION_CATALOG_TABLES.has(tableName) && !canManageDesignationCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can manage the designation catalog." });
+    }
     if (tableName === "users" && !req.body.password) {
       req.body.password = "Welcome123";
     }
@@ -6379,6 +6596,15 @@ var createCrudRoutes = (tableName, idField = "id") => {
     }
     if (tableName === "space_assignments" && !canManageSpaceAssignments(req.user?.role)) {
       return res.status(403).json({ error: "You do not have permission to manage official or department space assignments." });
+    }
+    if (tableName === "custom_roles" && !canManageRoleCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can manage the role catalog." });
+    }
+    if (ROOM_CATALOG_TABLES.has(tableName) && !canManageRoomClassificationCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can manage the room classification catalog." });
+    }
+    if (DESIGNATION_CATALOG_TABLES.has(tableName) && !canManageDesignationCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can manage the designation catalog." });
     }
     if (tableName === "users" && !req.body.password) {
       delete req.body.password;
@@ -6714,6 +6940,15 @@ var createCrudRoutes = (tableName, idField = "id") => {
     if (tableName === "space_assignments" && !canManageSpaceAssignments(req.user?.role)) {
       return res.status(403).json({ error: "You do not have permission to reset official or department space assignments." });
     }
+    if (tableName === "custom_roles" && !canManageRoleCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can reset the role catalog." });
+    }
+    if (ROOM_CATALOG_TABLES.has(tableName) && !canManageRoomClassificationCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can reset the room classification catalog." });
+    }
+    if (DESIGNATION_CATALOG_TABLES.has(tableName) && !canManageDesignationCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can reset the designation catalog." });
+    }
     try {
       if (tableName === "department_allocations") {
         const dependentCount = await db.prepare("SELECT COUNT(*) as total FROM batch_room_allocations").get();
@@ -6747,6 +6982,15 @@ var createCrudRoutes = (tableName, idField = "id") => {
     }
     if (tableName === "space_assignments" && !canManageSpaceAssignments(req.user?.role)) {
       return res.status(403).json({ error: "You do not have permission to remove official or department space assignments." });
+    }
+    if (tableName === "custom_roles" && !canManageRoleCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can remove custom roles." });
+    }
+    if (ROOM_CATALOG_TABLES.has(tableName) && !canManageRoomClassificationCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can remove room classification catalog records." });
+    }
+    if (DESIGNATION_CATALOG_TABLES.has(tableName) && !canManageDesignationCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can remove designation catalog records." });
     }
     try {
       const existingItem = await db.prepare(`SELECT * FROM ${tableName} WHERE ${idField} = ?`).get(req.params.id);
@@ -7201,6 +7445,13 @@ app.get("/api/cameras/:id/hls/status", authenticate, async (req, res) => {
 });
 createCrudRoutes("faculties");
 createCrudRoutes("users");
+createCrudRoutes("custom_roles");
+createCrudRoutes("room_usage_categories");
+createCrudRoutes("room_type_catalog");
+createCrudRoutes("room_type_usage_mappings");
+createCrudRoutes("functional_categories");
+createCrudRoutes("personnel_designations");
+createCrudRoutes("designation_category_mappings");
 createCrudRoutes("campuses");
 createCrudRoutes("buildings");
 createCrudRoutes("blocks");
