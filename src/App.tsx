@@ -2336,11 +2336,16 @@ const deduplicateScheduleRows = (rows: any[]) => {
 };
 
 const apiJson = async (url: string, options?: RequestInit) => {
+  const requestOptions = options || {};
+  const method = (requestOptions.method || 'GET').toUpperCase();
   const res = await fetch(url, {
     credentials: 'include',
-    ...(options || {}),
+    ...requestOptions,
+    // List and summary endpoints must reflect imports immediately.  A cached
+    // zero-record response otherwise makes a successful import appear empty.
+    cache: requestOptions.cache ?? (method === 'GET' ? 'no-store' : undefined),
     headers: {
-      ...(options?.headers || {}),
+      ...(requestOptions.headers || {}),
     },
   });
   const contentType = res.headers.get('content-type') || '';
@@ -2707,6 +2712,7 @@ type ImportAuditResult = {
   auditTitle?: string;
   summary?: ImportAuditSummary;
 };
+type ImportProgressReporter = (update: { completed: number; total: number; status?: string }) => void;
 
 const isBlocksStructureType = (value: unknown) => {
   const normalized = normalizeLookupValue(value);
@@ -7901,7 +7907,7 @@ function GenericCRUD({
   type: string,
   fields: any[],
   apiPath: string,
-  onImport?: (data: any[]) => Promise<void | ImportAuditResult>,
+  onImport?: (data: any[], reportProgress?: ImportProgressReporter) => Promise<void | ImportAuditResult>,
   prepareSubmitData?: (formData: any, editingItem: any) => Promise<any> | any,
   prepareFormData?: (item: any) => any,
   afterSubmit?: (savedItem: any, formData: any, editingItem: any) => Promise<void> | void,
@@ -7932,6 +7938,7 @@ function GenericCRUD({
   const [formData, setFormData] = useState<any>({});
   const [isImporting, setIsImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ percent: number; status: string } | null>(null);
+  const [importNotice, setImportNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [lastImportAudit, setLastImportAudit] = useState<ImportAuditResult | null>(null);
   const [visiblePasswordFields, setVisiblePasswordFields] = useState<Record<string, boolean>>({});
   const [openMultiSelectKey, setOpenMultiSelectKey] = useState<string | null>(null);
@@ -7971,9 +7978,13 @@ function GenericCRUD({
         });
         if (searchTerm.trim()) params.set('q', searchTerm.trim());
         const json = await apiJson(`${apiPath}?${params.toString()}`);
-        const items = Array.isArray(json?.items) ? json.items : [];
+        // Current APIs return { items, total }; accepting an array as well
+        // keeps the page compatible with an older deployed API during rollout.
+        const items = Array.isArray(json?.items)
+          ? json.items
+          : (Array.isArray(json) ? json : []);
         setData(items);
-        setTotalCount(Number(json?.total || 0));
+        setTotalCount(Number(json?.total ?? items.length));
         void trackModuleLoadMetric(type, 'table-load', performance.now() - loadStartedAt, items.length);
         return;
       }
@@ -8214,6 +8225,7 @@ function GenericCRUD({
     setIsImporting(true);
     setImportProgress({ percent: 0, status: `Reading ${file.name}` });
     setLastImportAudit(null);
+    setImportNotice(null);
     const reader = new FileReader();
     reader.onprogress = (event) => {
       if (!event.lengthComputable) return;
@@ -8226,11 +8238,11 @@ function GenericCRUD({
       setIsImporting(false);
       setImportProgress(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
-      alert('Import failed: the selected Excel file could not be read.');
+      setImportNotice({ type: 'error', text: 'Import failed: the selected Excel file could not be read.' });
     };
     reader.onload = async (evt) => {
       try {
-        setImportProgress({ percent: 35, status: 'Reading workbook sheets' });
+        setImportProgress({ percent: 15, status: 'Reading workbook sheets' });
         const bstr = evt.target?.result;
         const wb = XLSX.read(bstr, { type: 'binary' });
         const importSheetNames = wb.SheetNames.includes('Template')
@@ -8246,9 +8258,19 @@ function GenericCRUD({
           }));
         });
         const rowLabel = jsonData.length === 1 ? 'row' : 'rows';
-        setImportProgress({ percent: 45, status: `Importing ${jsonData.length} ${rowLabel}` });
-        const importResult = await onImport(jsonData);
-        setImportProgress({ percent: 80, status: 'Refreshing imported records' });
+        setImportProgress({ percent: 25, status: `Validating ${jsonData.length} ${rowLabel}` });
+        const reportProgress: ImportProgressReporter = ({ completed, total, status }) => {
+          const safeTotal = Math.max(total || jsonData.length, 1);
+          const safeCompleted = Math.min(Math.max(completed, 0), safeTotal);
+          const percent = 30 + Math.round((safeCompleted / safeTotal) * 60);
+          setImportProgress({
+            percent,
+            status: status || `Saved ${safeCompleted} of ${safeTotal} ${safeTotal === 1 ? 'row' : 'rows'}`,
+          });
+        };
+        reportProgress({ completed: 0, total: jsonData.length, status: `Saving 0 of ${jsonData.length} ${rowLabel}` });
+        const importResult = await onImport(jsonData, reportProgress);
+        setImportProgress({ percent: 92, status: 'Refreshing imported records and totals' });
         invalidateSharedLookupCache();
         await fetchData();
         if (onDataChanged) await onDataChanged();
@@ -8260,9 +8282,10 @@ function GenericCRUD({
             ? importResult.message
             : '';
         setImportProgress({ percent: 100, status: 'Import complete' });
-        alert(importMessage || 'Import successful!');
+        await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+        setImportNotice({ type: 'success', text: importMessage || `Import complete. ${jsonData.length} ${rowLabel} processed and the table has been refreshed.` });
       } catch (err: any) {
-        alert(`Import failed: ${err.message}`);
+        setImportNotice({ type: 'error', text: `Import failed: ${err.message}` });
       } finally {
         setIsImporting(false);
         setImportProgress(null);
@@ -8453,6 +8476,17 @@ function GenericCRUD({
               style={{ width: `${importProgress.percent}%` }}
             />
           </div>
+        </div>
+      )}
+
+      {importNotice && (
+        <div className={`flex items-start justify-between gap-4 rounded-2xl border px-5 py-4 text-sm shadow-sm ${
+          importNotice.type === 'success'
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+            : 'border-rose-200 bg-rose-50 text-rose-900'
+        }`} role="status" aria-live="polite">
+          <p className="font-semibold">{importNotice.text}</p>
+          <button type="button" onClick={() => setImportNotice(null)} className="shrink-0 font-bold underline">Dismiss</button>
         </div>
       )}
 
@@ -9792,6 +9826,39 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
     await upsertImportRecordsBulk('/api/users', entries);
   };
 
+  const handleHodImport = async (data: any[]) => {
+    const entries = data.map((row) => {
+      const employeeId = getImportValue(row, ['Employee ID'])?.toString().trim();
+      const email = getImportValue(row, ['Email Address', 'Email'])?.toString().trim();
+      const fullName = getImportValue(row, ['Full Name'])?.toString().trim();
+      const schoolName = getImportValue(row, ['Primary School', 'School'])?.toString().trim() || '';
+      const departmentName = getImportValue(row, ['Primary Department', 'Department'])?.toString().trim() || '';
+      const school = schools.find((item: any) => normalizeLookupValue(item.name) === normalizeLookupValue(schoolName));
+      const department = departments.find((item: any) => normalizeLookupValue(item.name) === normalizeLookupValue(departmentName));
+      if (!employeeId || !email || !fullName || !school || !department || !idsMatch(department.school_id, school.id)) return null;
+      return {
+        payload: {
+          full_name: fullName,
+          employee_id: employeeId,
+          email,
+          role: 'HOD',
+          school: school.name,
+          assigned_schools: school.name,
+          primary_school: school.name,
+          department: department.name,
+          assigned_departments: department.name,
+          primary_department: department.name,
+          access_type: getImportValue(row, ['Access Type'])?.toString().trim() || 'Department',
+          access_scope: getImportValue(row, ['Access Scope'])?.toString().trim() || department.name,
+          password: getImportValue(row, ['Password', 'Password / Admin Reset'])?.toString() || 'Welcome123',
+        },
+        uniqueFieldGroups: [['employee_id'], ['email']],
+      };
+    }).filter(Boolean) as BulkImportEntry[];
+    if (!entries.length) throw new Error('No valid HOD rows found. Each row requires Full Name, Employee ID, Email Address, an existing Primary School, and an existing Primary Department in that school.');
+    await upsertImportRecordsBulk('/api/users', entries);
+  };
+
   const isFixedRoleRecord = (item: any) =>
     !fixedRole || canonicalizeRoleLabel(item?.role) === fixedRole;
 
@@ -9800,11 +9867,16 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
       type={fixedRole === 'HOD' ? 'HOD' : 'User'}
       fields={fields}
       apiPath="/api/users"
-      onImport={!fixedRole && isAdminRole(user?.role) ? handleImport : undefined}
+      onImport={fixedRole === 'HOD' ? handleHodImport : (!fixedRole && isAdminRole(user?.role) ? handleImport : undefined)}
       prepareFormData={prepareFormData}
       prepareSubmitData={prepareSubmitData}
       dataFilter={(item: any) => isFixedRoleRecord(item) && canManageUserRecord(item)}
       initialFormData={fixedRole ? { role: fixedRole, access_type: 'Department' } : {}}
+      templateConfig={fixedRole === 'HOD' ? {
+        headers: ['Full Name', 'Employee ID', 'Email Address', 'Primary School', 'Primary Department', 'Access Type', 'Access Scope', 'Password'],
+        exampleRows: [{ 'Full Name': 'Dr. Anil Kumar', 'Employee ID': 'HOD-CSE-001', 'Email Address': 'anil.kumar@mbu.asia', 'Primary School': 'School of Computing', 'Primary Department': 'Department of Computer Science and Engineering', 'Access Type': 'Department', 'Access Scope': 'Department of Computer Science and Engineering', Password: 'Welcome123' }],
+        instructions: ['Create the School and Department before importing an HOD.', 'Primary Department must belong to the selected Primary School.', 'Every imported record is created or updated with HOD application access. Employee ID and Email Address are the matching keys.'],
+      } : undefined}
       allowReset={!fixedRole && isAdminRole(user?.role)}
       toolbarActions={fixedRole === 'HOD' ? (
         <Link
@@ -10053,6 +10125,40 @@ function OfficialResponsibilitiesManagement() {
     { key: 'remarks', label: 'Remarks', type: 'textarea', required: false, fullWidth: true },
   ];
   const optionalId = (value: any) => value === '' || value == null ? null : Number(value);
+  const handleImport = async (rows: any[]) => {
+    const activeDesignations = assignableDesignations.filter(item => item.status === 'Active');
+    const entries = rows.map((row) => {
+      const officialValue = getImportValue(row, ['Official / User', 'Official', 'User']);
+      const designationValue = getImportValue(row, ['Designation']);
+      const schoolValue = getImportValue(row, ['School']);
+      const departmentValue = getImportValue(row, ['Department']);
+      const official = users.find(item => [item.id, item.employee_id, item.email, item.full_name, item.name]
+        .some(value => normalizeLookupValue(value) === normalizeLookupValue(officialValue)));
+      const designation = activeDesignations.find(item => normalizeLookupValue(item.designation_name) === normalizeLookupValue(designationValue));
+      const school = schools.find(item => normalizeLookupValue(item.name) === normalizeLookupValue(schoolValue));
+      const department = departments.find(item => normalizeLookupValue(item.name) === normalizeLookupValue(departmentValue));
+      if (!official || !designation) return null;
+      return {
+        payload: {
+          assignment_kind: assignmentKind,
+          user_id: Number(official.id),
+          designation_id: Number(designation.id),
+          responsibility_title: getImportValue(row, ['Responsibility Title'])?.toString().trim() || '',
+          scope_type: getImportValue(row, ['Responsibility Scope'])?.toString().trim() || (section === 'leadership' ? 'University' : 'Department'),
+          scope_name: getImportValue(row, ['Unit / Scope Name'])?.toString().trim() || '',
+          school_id: school ? Number(school.id) : null,
+          department_id: department ? Number(department.id) : null,
+          effective_from: getImportValue(row, ['Effective From'])?.toString().trim() || null,
+          effective_to: getImportValue(row, ['Effective To'])?.toString().trim() || null,
+          status: getImportValue(row, ['Status'])?.toString().trim() || 'Active',
+          remarks: getImportValue(row, ['Remarks'])?.toString().trim() || '',
+        },
+        uniqueFieldGroups: [['user_id', 'designation_id', 'assignment_kind', 'scope_type', 'scope_name', 'effective_from']],
+      };
+    }).filter(Boolean) as BulkImportEntry[];
+    if (!entries.length) throw new Error('No valid rows found. Official / User must match an existing user and Designation must match an active Designation Catalog record.');
+    await upsertImportRecordsBulk('/api/official_responsibility_assignments', entries);
+  };
 
   return (
     <div className="space-y-6">
@@ -10070,6 +10176,14 @@ function OfficialResponsibilitiesManagement() {
         prepareFormData={(item: any) => ({ ...item, user_id: item.user_id?.toString() || '', designation_id: item.designation_id?.toString() || '', school_id: item.school_id?.toString() || '', department_id: item.department_id?.toString() || '' })}
         prepareSubmitData={(data: any) => ({ ...data, assignment_kind: assignmentKind, user_id: Number(data.user_id), designation_id: Number(data.designation_id), school_id: optionalId(data.school_id), department_id: optionalId(data.department_id) })}
         onDataChanged={refreshLookups}
+        onImport={handleImport}
+        templateConfig={{
+          headers: ['Official / User', 'Designation', 'Responsibility Title', 'Responsibility Scope', 'Unit / Scope Name', 'School', 'Department', 'Effective From', 'Effective To', 'Status', 'Remarks'],
+          exampleRows: [section === 'leadership'
+            ? { 'Official / User': 'vice.chancellor@mbu.asia', Designation: 'Vice Chancellor', 'Responsibility Title': 'Vice Chancellor', 'Responsibility Scope': 'University', 'Unit / Scope Name': 'MBU', School: '', Department: '', 'Effective From': '2026-07-01', 'Effective To': '', Status: 'Active', Remarks: '' }
+            : { 'Official / User': 'faculty@mbu.asia', Designation: 'Professor', 'Responsibility Title': 'Lab In-charge', 'Responsibility Scope': 'Lab', 'Unit / Scope Name': 'Computer Lab 1', School: 'School of Computing', Department: 'Department of Computer Science and Engineering', 'Effective From': '2026-07-01', 'Effective To': '', Status: 'Active', Remarks: '' }],
+          instructions: ['Official / User can be an existing email address, employee ID, full name, or user ID.', 'Designation must already be active in the Designation Catalog. HOD assignments are managed separately in HOD Assignments.', 'School and Department are optional, but supplied names must already exist. Dates must use YYYY-MM-DD.'],
+        }}
       />
     </div>
   );
@@ -10110,10 +10224,13 @@ function DesignationCatalogManagement() {
     return status;
   };
 
-  const importFunctionalCategories = async (rows: any[]) => {
+  const importFunctionalCategories = async (rows: any[], reportProgress?: ImportProgressReporter): Promise<ImportAuditResult> => {
     const currentCategories = await apiJson('/api/functional_categories');
     const byName = new Map((Array.isArray(currentCategories) ? currentCategories : []).map((item: any) => [normalizeLookupValue(item.category_name), item]));
-    for (const row of rows) {
+    let created = 0;
+    let updated = 0;
+    const auditRows: ImportAuditRow[] = [];
+    for (const [index, row] of rows.entries()) {
       const rowNumber = Number(row.__rowNumber) || 0;
       const categoryName = getImportText(row, 'Functional Category');
       if (!categoryName) throw new Error(`Row ${rowNumber}: Functional Category is required.`);
@@ -10129,13 +10246,27 @@ function DesignationCatalogManagement() {
         body: JSON.stringify(payload),
       });
       byName.set(normalizeLookupValue(categoryName), saved);
+      if (existing) updated += 1;
+      else created += 1;
+      auditRows.push({ Sheet: row.__sheetName || 'Template', 'Row Number': rowNumber, 'Functional Category': categoryName, Status: existing ? 'Updated' : 'Created', Action: existing ? 'Updated existing record' : 'Created new record', Reason: '' });
+      reportProgress?.({ completed: index + 1, total: rows.length, status: `Saved ${index + 1} of ${rows.length} categories` });
     }
+    return {
+      message: `Functional Category import complete — ${created} created and ${updated} updated.`,
+      auditTitle: 'Functional Category Import Audit',
+      auditHeaders: ['Sheet', 'Row Number', 'Functional Category', 'Status', 'Action', 'Reason'],
+      auditRows,
+      summary: { totalRowsRead: rows.length, validRows: rows.length, created, updated, skipped: 0, failed: 0 },
+    };
   };
 
-  const importPersonnelDesignations = async (rows: any[]) => {
+  const importPersonnelDesignations = async (rows: any[], reportProgress?: ImportProgressReporter): Promise<ImportAuditResult> => {
     const currentDesignations = await apiJson('/api/personnel_designations');
     const byName = new Map((Array.isArray(currentDesignations) ? currentDesignations : []).map((item: any) => [normalizeLookupValue(item.designation_name), item]));
-    for (const row of rows) {
+    let created = 0;
+    let updated = 0;
+    const auditRows: ImportAuditRow[] = [];
+    for (const [index, row] of rows.entries()) {
       const rowNumber = Number(row.__rowNumber) || 0;
       const designationName = getImportText(row, 'Designation');
       if (!designationName) throw new Error(`Row ${rowNumber}: Designation is required.`);
@@ -10152,10 +10283,21 @@ function DesignationCatalogManagement() {
         body: JSON.stringify(payload),
       });
       byName.set(normalizeLookupValue(designationName), saved);
+      if (existing) updated += 1;
+      else created += 1;
+      auditRows.push({ Sheet: row.__sheetName || 'Template', 'Row Number': rowNumber, Designation: designationName, Status: existing ? 'Updated' : 'Created', Action: existing ? 'Updated existing record' : 'Created new record', Reason: '' });
+      reportProgress?.({ completed: index + 1, total: rows.length, status: `Saved ${index + 1} of ${rows.length} designations` });
     }
+    return {
+      message: `Personnel Designation import complete — ${created} created and ${updated} updated.`,
+      auditTitle: 'Personnel Designation Import Audit',
+      auditHeaders: ['Sheet', 'Row Number', 'Designation', 'Status', 'Action', 'Reason'],
+      auditRows,
+      summary: { totalRowsRead: rows.length, validRows: rows.length, created, updated, skipped: 0, failed: 0 },
+    };
   };
 
-  const importDesignationCategoryMappings = async (rows: any[]) => {
+  const importDesignationCategoryMappings = async (rows: any[], reportProgress?: ImportProgressReporter): Promise<ImportAuditResult> => {
     const [currentCategories, currentDesignations, currentMappings] = await Promise.all([
       apiJson('/api/functional_categories'),
       apiJson('/api/personnel_designations'),
@@ -10164,7 +10306,10 @@ function DesignationCatalogManagement() {
     const categoryByName = new Map((Array.isArray(currentCategories) ? currentCategories : []).map((item: any) => [normalizeLookupValue(item.category_name), item]));
     const designationByName = new Map((Array.isArray(currentDesignations) ? currentDesignations : []).map((item: any) => [normalizeLookupValue(item.designation_name), item]));
     const mappingByPair = new Map((Array.isArray(currentMappings) ? currentMappings : []).map((item: any) => [`${item.designation_id}:${item.functional_category_id}`, item]));
-    for (const row of rows) {
+    let created = 0;
+    let updated = 0;
+    const auditRows: ImportAuditRow[] = [];
+    for (const [index, row] of rows.entries()) {
       const rowNumber = Number(row.__rowNumber) || 0;
       const designationName = getImportText(row, 'Designation');
       const categoryName = getImportText(row, 'Functional Category');
@@ -10191,7 +10336,18 @@ function DesignationCatalogManagement() {
         body: JSON.stringify(payload),
       });
       mappingByPair.set(pairKey, saved);
+      if (existing) updated += 1;
+      else created += 1;
+      auditRows.push({ Sheet: row.__sheetName || 'Template', 'Row Number': rowNumber, Designation: designationName, 'Functional Category': categoryName, Status: existing ? 'Updated' : 'Created', Action: existing ? 'Updated existing mapping' : 'Created new mapping', Reason: '' });
+      reportProgress?.({ completed: index + 1, total: rows.length, status: `Saved ${index + 1} of ${rows.length} mappings` });
     }
+    return {
+      message: `Category Mapping import complete — ${created} created and ${updated} updated.`,
+      auditTitle: 'Category Mapping Import Audit',
+      auditHeaders: ['Sheet', 'Row Number', 'Designation', 'Functional Category', 'Status', 'Action', 'Reason'],
+      auditRows,
+      summary: { totalRowsRead: rows.length, validRows: rows.length, created, updated, skipped: 0, failed: 0 },
+    };
   };
 
   return (
@@ -13714,7 +13870,6 @@ function TimingProfileManagement() {
       notes: data.notes?.toString().trim() || null,
     };
   };
-
   const handleImport = async (data: any[]): Promise<ImportAuditResult> => {
     // Re-read hierarchy records at import time. The management screen can stay
     // open while School or Department records change elsewhere in the app.
@@ -17272,6 +17427,38 @@ function SpaceAssignmentManagement() {
     };
   };
 
+  const handleImport = async (rows: any[]) => {
+    const findByValue = (items: any[], value: any, labels: (item: any) => any[]) =>
+      items.find(item => labels(item).some(label => normalizeLookupValue(label) === normalizeLookupValue(value)));
+    const entries = rows.map((row) => {
+      const assigneeType = getImportValue(row, ['Assign To', 'Assignee Type'])?.toString().trim() || 'Official';
+      const assigneeValue = getImportValue(row, ['Assignee', 'Official / Department', 'Official', 'Department']);
+      const scopeType = getImportValue(row, ['Assignment Scope', 'Scope Type'])?.toString().trim();
+      const buildingValue = getImportValue(row, ['Building']);
+      const blockValue = getImportValue(row, ['Block / Direct Floors', 'Block']);
+      const floorValue = getImportValue(row, ['Floor']);
+      const roomValue = getImportValue(row, ['Room', 'Room Number']);
+      const official = assigneeType === 'Official' ? findByValue(users, assigneeValue, item => [item.id, item.employee_id, item.email, item.full_name, item.name]) : null;
+      const department = assigneeType === 'Department' ? findByValue(departments, assigneeValue, item => [item.id, item.department_id, item.name]) : null;
+      const building = findByValue(buildings, buildingValue, item => [item.id, item.building_id, item.name]);
+      const block = building ? blocks.find(item => idsMatch(item.building_id, building.id) && [item.id, item.block_id, getBlockDisplayLabel(item, building)].some(label => normalizeLookupValue(label) === normalizeLookupValue(blockValue))) : null;
+      const floor = block ? floors.find(item => idsMatch(item.block_id, block.id) && [item.id, item.floor_id, getFloorName(item.floor_number)].some(label => normalizeLookupValue(label) === normalizeLookupValue(floorValue))) : null;
+      const room = floor ? rooms.find(item => idsMatch(item.floor_id, floor.id) && [item.id, item.room_id, item.room_number, getRoomDisplayLabel(item, rooms)].some(label => normalizeLookupValue(label) === normalizeLookupValue(roomValue))) : null;
+      const validAssignee = assigneeType === 'Official' ? official : department;
+      const validLocation = scopeType === 'Building' ? building : scopeType === 'Block' ? block : scopeType === 'Floor' ? floor : scopeType === 'Room' ? room : null;
+      if (!['Official', 'Department'].includes(assigneeType) || !['Building', 'Block', 'Floor', 'Room'].includes(scopeType) || !validAssignee || !validLocation) return null;
+      return { payload: {
+        assignee_type: assigneeType, official_user_id: official ? Number(official.id) : null, department_id: department ? Number(department.id) : null,
+        scope_type: scopeType, building_id: Number(building?.id), block_id: block ? Number(block.id) : null, floor_id: floor ? Number(floor.id) : null, room_id: room ? Number(room.id) : null,
+        assignment_role: getImportValue(row, ['Assignment Role'])?.toString().trim() || (assigneeType === 'Official' ? 'Primary Office' : 'Department Space'),
+        use_mode: getImportValue(row, ['Use Mode'])?.toString().trim() || 'Administrative', status: getImportValue(row, ['Status'])?.toString().trim() || 'Active',
+        start_date: getImportValue(row, ['Start Date'])?.toString().trim() || null, end_date: getImportValue(row, ['End Date'])?.toString().trim() || null, notes: getImportValue(row, ['Notes'])?.toString().trim() || null,
+      }, uniqueFieldGroups: [['assignee_type', 'official_user_id', 'department_id', 'scope_type', 'building_id', 'block_id', 'floor_id', 'room_id', 'start_date']] };
+    }).filter(Boolean) as BulkImportEntry[];
+    if (!entries.length) throw new Error('No valid space-assignment rows found. Confirm that the assignee and every required location level already exist.');
+    await upsertImportRecordsBulk('/api/space_assignments', entries);
+  };
+
   return (
     <div className="space-y-5">
       <div className="rounded-2xl border border-indigo-100 bg-indigo-50 px-5 py-4 text-sm text-indigo-950">
@@ -17284,6 +17471,12 @@ function SpaceAssignmentManagement() {
         prepareFormData={(item: any) => ({ ...item, official_designation_summary: getOfficialDesignationSummary(item.official_user_id) })}
         prepareSubmitData={prepareSubmitData}
         onDataChanged={refreshLookups}
+        onImport={handleImport}
+        templateConfig={{
+          headers: ['Assign To', 'Assignee', 'Assignment Scope', 'Building', 'Block / Direct Floors', 'Floor', 'Room', 'Assignment Role', 'Use Mode', 'Status', 'Start Date', 'End Date', 'Notes'],
+          exampleRows: [{ 'Assign To': 'Official', Assignee: 'chancellor@mbu.asia', 'Assignment Scope': 'Room', Building: 'Administrative Block', 'Block / Direct Floors': 'Direct floors', Floor: 'Ground Floor', Room: 'CH-01', 'Assignment Role': 'Primary Office', 'Use Mode': 'Administrative', Status: 'Active', 'Start Date': '2026-07-01', 'End Date': '', Notes: 'Chancellor office' }],
+          instructions: ['Assign To must be Official or Department. Assignee can be an existing email address, employee ID, full name, department ID, or department name.', 'For a Building assignment, supply Building only. For Block, also supply Block / Direct Floors; for Floor, also supply Floor; for Room, also supply Room.', 'All referenced records must already exist. Dates must use YYYY-MM-DD. Re-importing the same assignee, scope, location, and start date updates the assignment.'],
+        }}
         initialFormData={{ assignee_type: 'Official', scope_type: 'Room', use_mode: 'Administrative', status: 'Active' }}
       />
     </div>

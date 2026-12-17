@@ -5918,6 +5918,7 @@ app.post("/api/designation-catalog/import", authenticate, async (req, res) => {
   }
 });
 app.get("/api/designation_catalog_summary", authenticate, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   if (!canManageDesignationCatalog(req.user?.role)) {
     return res.status(403).json({ error: "Only Admin or Master Admin can view the designation catalog." });
   }
@@ -5941,6 +5942,9 @@ var createCrudRoutes = (tableName, idField = "id") => {
     try {
       if (DESIGNATION_CATALOG_TABLES.has(tableName) && !canManageDesignationCatalog(req.user?.role)) {
         return res.status(403).json({ error: "Only Admin or Master Admin can view the designation catalog." });
+      }
+      if (DESIGNATION_CATALOG_TABLES.has(tableName)) {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
       }
       const wantsPagination = SERVER_PAGINATION_TABLES.has(tableName) && req.query.paginate?.toString() === "1";
       const wantsServerQuery = SERVER_PAGINATION_TABLES.has(tableName) && (wantsPagination || !!req.query.q?.toString().trim() || !!req.query.sortKey?.toString().trim());
