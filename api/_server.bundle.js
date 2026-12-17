@@ -548,6 +548,29 @@ var getPrimarySchemaSql = (dialect) => {
       FOREIGN KEY(functional_category_id) REFERENCES functional_categories(id)
     );
 
+    -- Assignment records express institutional responsibility. They do not
+    -- grant application permissions and do not replace the HOD workflow.
+    CREATE TABLE IF NOT EXISTS official_responsibility_assignments (
+      id ${idDefinition},
+      assignment_kind TEXT NOT NULL,
+      user_id INTEGER NOT NULL,
+      designation_id INTEGER NOT NULL,
+      responsibility_title TEXT,
+      scope_type TEXT NOT NULL,
+      scope_name TEXT,
+      school_id INTEGER,
+      department_id INTEGER,
+      effective_from TEXT,
+      effective_to TEXT,
+      status TEXT NOT NULL DEFAULT 'Active',
+      remarks TEXT,
+      created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id),
+      FOREIGN KEY(designation_id) REFERENCES personnel_designations(id),
+      FOREIGN KEY(school_id) REFERENCES schools(id),
+      FOREIGN KEY(department_id) REFERENCES departments(id)
+    );
+
     CREATE TABLE IF NOT EXISTS campuses (
       id ${idDefinition},
       campus_id TEXT UNIQUE NOT NULL,
@@ -732,12 +755,17 @@ var getPrimarySchemaSql = (dialect) => {
 
     CREATE TABLE IF NOT EXISTS department_allocations (
       id ${idDefinition},
+      academic_calendar_id INTEGER,
       school_id INTEGER NOT NULL,
       department_id INTEGER NOT NULL,
       room_id INTEGER NOT NULL,
       semester TEXT,
       room_type TEXT,
       capacity INTEGER,
+      start_date DATE,
+      end_date DATE,
+      status TEXT DEFAULT 'Active',
+      FOREIGN KEY(academic_calendar_id) REFERENCES academic_calendars(id),
       FOREIGN KEY(school_id) REFERENCES schools(id),
       FOREIGN KEY(department_id) REFERENCES departments(id),
       FOREIGN KEY(room_id) REFERENCES rooms(id)
@@ -745,6 +773,7 @@ var getPrimarySchemaSql = (dialect) => {
 
     CREATE TABLE IF NOT EXISTS hod_room_allocations (
       id ${idDefinition},
+      academic_calendar_id INTEGER,
       school_id INTEGER NOT NULL,
       hod_user_id INTEGER NOT NULL,
       room_id INTEGER NOT NULL,
@@ -752,6 +781,10 @@ var getPrimarySchemaSql = (dialect) => {
       room_type TEXT,
       capacity INTEGER,
       notes TEXT,
+      start_date DATE,
+      end_date DATE,
+      status TEXT DEFAULT 'Active',
+      FOREIGN KEY(academic_calendar_id) REFERENCES academic_calendars(id),
       FOREIGN KEY(school_id) REFERENCES schools(id),
       FOREIGN KEY(hod_user_id) REFERENCES users(id),
       FOREIGN KEY(room_id) REFERENCES rooms(id)
@@ -1059,6 +1092,14 @@ await ensureColumn("buildings", "first_floor_number", "INTEGER DEFAULT 0");
 await ensureColumn("blocks", "planned_floor_count", "INTEGER DEFAULT 0");
 await ensureColumn("blocks", "first_floor_number", "INTEGER DEFAULT 0");
 await ensureColumn("department_allocations", "hod_user_id", "INTEGER");
+await ensureColumn("department_allocations", "academic_calendar_id", "INTEGER");
+await ensureColumn("department_allocations", "start_date", "DATE");
+await ensureColumn("department_allocations", "end_date", "DATE");
+await ensureColumn("department_allocations", "status", "TEXT DEFAULT 'Active'");
+await ensureColumn("hod_room_allocations", "academic_calendar_id", "INTEGER");
+await ensureColumn("hod_room_allocations", "start_date", "DATE");
+await ensureColumn("hod_room_allocations", "end_date", "DATE");
+await ensureColumn("hod_room_allocations", "status", "TEXT DEFAULT 'Active'");
 await ensureColumn("rooms", "parent_room_id", "INTEGER");
 await ensureColumn("rooms", "room_layout", "TEXT DEFAULT 'Normal'");
 await ensureColumn("rooms", "room_aliases", "TEXT");
@@ -1248,8 +1289,25 @@ var isCustomRole = async (role, activeOnly = false) => {
 var canManageRoleCatalog = (role) => isAdminRole(role);
 var canManageRoomClassificationCatalog = (role) => isAdminRole(role);
 var canManageDesignationCatalog = (role) => isAdminRole(role);
+var canManageOfficialResponsibilities = (role) => isAdminRole(role);
 var ROOM_CATALOG_TABLES = /* @__PURE__ */ new Set(["room_usage_categories", "room_type_catalog", "room_type_usage_mappings"]);
 var DESIGNATION_CATALOG_TABLES = /* @__PURE__ */ new Set(["functional_categories", "personnel_designations", "designation_category_mappings"]);
+var OFFICIAL_RESPONSIBILITY_TABLES = /* @__PURE__ */ new Set(["official_responsibility_assignments"]);
+var isHodDesignationName = (value) => {
+  const normalized = value?.toString().trim().toLowerCase().replace(/\./g, "") || "";
+  return normalized === "hod" || normalized === "head of department";
+};
+var assertNotHodOfficialResponsibility = async (payload) => {
+  const designationId = Number(payload?.designation_id);
+  if (!Number.isInteger(designationId) || designationId <= 0) {
+    throw new Error("Select a valid designation for the responsibility assignment.");
+  }
+  const designation = await db.prepare("SELECT designation_name FROM personnel_designations WHERE id = ?").get(designationId);
+  if (!designation) throw new Error("The selected designation was not found.");
+  if (isHodDesignationName(designation.designation_name)) {
+    throw new Error("Use HOD Management for Head of Department assignments so department approvals and allocations remain accurate.");
+  }
+};
 var canActorManageExistingUser = async (actor, targetUser) => {
   const policy = getUserManagementPolicy(actor);
   if (!policy || !targetUser) return false;
@@ -1867,6 +1925,41 @@ var deriveBatchAllocationStatus = (startDate, endDate, requestedStatus) => {
   if (startDate && startDate > today) return "Planned";
   return "Active";
 };
+var deriveAcademicRoomAllocationStatus = (startDate, endDate, requestedStatus) => {
+  const normalizedRequested = requestedStatus?.toString().trim().toLowerCase() || "";
+  if (normalizedRequested === "released" || normalizedRequested === "archived") return "Released";
+  const today = getCurrentIndiaDate();
+  if (endDate && endDate < today) return "Released";
+  if (startDate && startDate > today) return "Planned";
+  return "Active";
+};
+var normalizeAcademicRoomAllocationPayload = async (tableName, payload) => {
+  const nextPayload = { ...payload };
+  const calendarId = Number(nextPayload.academic_calendar_id || 0) || null;
+  if (!calendarId) {
+    nextPayload.academic_calendar_id = null;
+    return nextPayload;
+  }
+  const calendar = await db.prepare(`
+    SELECT id, school_id, department_id, semester, start_date, end_date
+    FROM academic_calendars WHERE id = ?
+  `).get(calendarId);
+  if (!calendar) throw new Error("Please select a valid academic calendar.");
+  if (nextPayload.school_id && !idsEqual(nextPayload.school_id, calendar.school_id)) {
+    throw new Error("The selected academic calendar belongs to a different school.");
+  }
+  if (tableName === "department_allocations" && nextPayload.department_id && !idsEqual(nextPayload.department_id, calendar.department_id)) {
+    throw new Error("The selected academic calendar belongs to a different department.");
+  }
+  nextPayload.academic_calendar_id = calendar.id;
+  nextPayload.school_id = calendar.school_id;
+  if (tableName === "department_allocations") nextPayload.department_id = calendar.department_id;
+  nextPayload.semester = calendar.semester || nextPayload.semester || null;
+  nextPayload.start_date = normalizeIsoDate(calendar.start_date);
+  nextPayload.end_date = normalizeIsoDate(calendar.end_date);
+  nextPayload.status = deriveAcademicRoomAllocationStatus(nextPayload.start_date, nextPayload.end_date, nextPayload.status);
+  return nextPayload;
+};
 var normalizeTimingProfileWorkingDays = (value) => {
   const normalized = value?.toString().trim() || "";
   return normalized || "Monday,Tuesday,Wednesday,Thursday,Friday,Saturday";
@@ -2123,7 +2216,7 @@ var normalizeBatchRoomAllocationPayload = async (payload) => {
   if (nextPayload.allocation_pattern === "Split Room" && !nextPayload.split_group_id) {
     throw new Error("Split Room allocations need a split allocation group.");
   }
-  const departmentAllocationError = await getDepartmentAllocationLinkError(nextPayload.room_id, nextPayload.department_id, nextPayload.semester);
+  const departmentAllocationError = await getDepartmentAllocationLinkError(nextPayload.room_id, nextPayload.department_id, nextPayload.semester, void 0, nextPayload.academic_calendar_id);
   if (departmentAllocationError) {
     throw new Error(departmentAllocationError);
   }
@@ -2160,6 +2253,32 @@ var syncBatchAllocationStatuses = async () => {
     }
   }
 };
+var syncAcademicAllocationLifecycles = async () => {
+  const calendars = await db.prepare("SELECT id, start_date, end_date, status FROM academic_calendars").all();
+  for (const calendar of calendars) {
+    const nextStatus = deriveAcademicCalendarStatus(normalizeIsoDate(calendar.start_date), normalizeIsoDate(calendar.end_date));
+    if (nextStatus !== calendar.status) {
+      await db.prepare("UPDATE academic_calendars SET status = ? WHERE id = ?").run(nextStatus, calendar.id);
+    }
+  }
+  for (const tableName of ["hod_room_allocations", "department_allocations"]) {
+    const allocations = await db.prepare(`
+      SELECT id, start_date, end_date, status
+      FROM ${tableName}
+      WHERE academic_calendar_id IS NOT NULL
+    `).all();
+    for (const allocation of allocations) {
+      const nextStatus = deriveAcademicRoomAllocationStatus(
+        normalizeIsoDate(allocation.start_date),
+        normalizeIsoDate(allocation.end_date),
+        allocation.status
+      );
+      if (nextStatus !== allocation.status) {
+        await db.prepare(`UPDATE ${tableName} SET status = ? WHERE id = ?`).run(nextStatus, allocation.id);
+      }
+    }
+  }
+};
 var SERVER_CACHE_TTL_MS = 3e4;
 var serverTableCache = /* @__PURE__ */ new Map();
 var CACHEABLE_SERVER_TABLES = /* @__PURE__ */ new Set([
@@ -2190,8 +2309,8 @@ var lastBatchSyncAt = 0;
 var maybeSyncBatchAllocationStatuses = async () => {
   if (Date.now() - lastBatchSyncAt < 6e4) return;
   lastBatchSyncAt = Date.now();
-  bustServerCache("batch_room_allocations");
-  await syncBatchAllocationStatuses();
+  bustServerCache("academic_calendars", "hod_room_allocations", "department_allocations", "batch_room_allocations");
+  await Promise.all([syncAcademicAllocationLifecycles(), syncBatchAllocationStatuses()]);
 };
 var getDayOfWeekForDate = (date) => (/* @__PURE__ */ new Date(`${date}T00:00:00`)).toLocaleDateString("en-US", { weekday: "long" });
 var parseSemesterNumber = (value) => {
@@ -2230,29 +2349,31 @@ var isExaminationCalendarEvent = (calendar) => {
   return eventType.includes("exam") || eventType.includes("ciat") || title.includes("exam") || title.includes("ciat");
 };
 var normalizeAcademicContextText = (value) => normalizeDuplicateValue(value)?.toString() || "";
-var getDepartmentAllocationLink = async (roomId, departmentId, semester, context) => {
+var getDepartmentAllocationLink = async (roomId, departmentId, semester, context, academicCalendarId) => {
   const numericRoomId = Number(roomId || 0) || null;
   const numericDepartmentId = Number(departmentId || 0) || null;
   if (!numericRoomId || !numericDepartmentId) return null;
   const normalizedSemester = normalizeSemesterKey(semester);
-  const cacheKey = [numericRoomId, numericDepartmentId, normalizedSemester || ""].join("|");
+  const normalizedCalendarId = Number(academicCalendarId || 0) || "";
+  const cacheKey = [numericRoomId, numericDepartmentId, normalizedSemester || "", normalizedCalendarId].join("|");
   if (context?.departmentAllocationLinksByContext.has(cacheKey)) {
     return context.departmentAllocationLinksByContext.get(cacheKey) || null;
   }
   const matches = await db.prepare(`
-    SELECT id, room_id, department_id, school_id, semester
+    SELECT id, room_id, department_id, school_id, semester, academic_calendar_id, status
     FROM department_allocations
-    WHERE room_id = ? AND department_id = ?
+    WHERE room_id = ? AND department_id = ? AND COALESCE(status, 'Active') != 'Released'
     ORDER BY id DESC
   `).all(numericRoomId, numericDepartmentId);
   if (matches.length === 0) return null;
-  const matchedAllocation = !normalizedSemester ? matches[0] : matches.find((match) => normalizeSemesterKey(match.semester) === normalizedSemester) || null;
+  const semesterMatches = !normalizedSemester ? matches : matches.filter((match) => normalizeSemesterKey(match.semester) === normalizedSemester);
+  const matchedAllocation = normalizedCalendarId ? semesterMatches.find((match) => idsEqual(match.academic_calendar_id, normalizedCalendarId)) || semesterMatches.find((match) => !match.academic_calendar_id) || null : semesterMatches[0] || null;
   context?.departmentAllocationLinksByContext.set(cacheKey, matchedAllocation || null);
   return matchedAllocation;
 };
-var getDepartmentAllocationLinkError = async (roomId, departmentId, semester, context) => {
+var getDepartmentAllocationLinkError = async (roomId, departmentId, semester, context, academicCalendarId) => {
   if (!roomId || !departmentId) return "Please select both department and room.";
-  const linkedAllocation = await getDepartmentAllocationLink(roomId, departmentId, semester, context);
+  const linkedAllocation = await getDepartmentAllocationLink(roomId, departmentId, semester, context, academicCalendarId);
   if (linkedAllocation) return null;
   const roomCacheKey = roomId.toString();
   let roomNumber = context?.roomNumberById.get(roomCacheKey) || "";
@@ -2271,23 +2392,25 @@ var getDepartmentAllocationLinkError = async (roomId, departmentId, semester, co
   const semesterLabel = normalizeSemesterKey(semester) ? ` for ${semester}` : "";
   return `Room ${roomNumber || roomId} is not mapped to ${departmentName || "the selected department"}${semesterLabel} in Department Allocation. Create the department allocation first.`;
 };
-var getHodRoomAllocationLink = async (roomId, hodUserId, semester) => {
+var getHodRoomAllocationLink = async (roomId, hodUserId, semester, academicCalendarId) => {
   const numericRoomId = Number(roomId || 0) || null;
   const numericHodUserId = Number(hodUserId || 0) || null;
   if (!numericRoomId || !numericHodUserId) return null;
   const matches = await db.prepare(`
-    SELECT id, semester
+    SELECT id, semester, academic_calendar_id, status
     FROM hod_room_allocations
-    WHERE room_id = ? AND hod_user_id = ?
+    WHERE room_id = ? AND hod_user_id = ? AND COALESCE(status, 'Active') != 'Released'
     ORDER BY id DESC
   `).all(numericRoomId, numericHodUserId);
   const normalizedSemester = normalizeSemesterKey(semester);
-  if (!normalizedSemester) return matches[0] || null;
-  return matches.find((match) => normalizeSemesterKey(match?.semester) === normalizedSemester) || null;
+  const semesterMatches = !normalizedSemester ? matches : matches.filter((match) => normalizeSemesterKey(match?.semester) === normalizedSemester);
+  const normalizedCalendarId = Number(academicCalendarId || 0) || null;
+  if (!normalizedCalendarId) return semesterMatches[0] || null;
+  return semesterMatches.find((match) => idsEqual(match.academic_calendar_id, normalizedCalendarId)) || semesterMatches.find((match) => !match.academic_calendar_id) || null;
 };
-var getHodRoomAllocationLinkError = async (roomId, hodUserId, semester) => {
+var getHodRoomAllocationLinkError = async (roomId, hodUserId, semester, academicCalendarId) => {
   if (!roomId || !hodUserId) return "Please select both HOD and room.";
-  const linkedAllocation = await getHodRoomAllocationLink(roomId, hodUserId, semester);
+  const linkedAllocation = await getHodRoomAllocationLink(roomId, hodUserId, semester, academicCalendarId);
   if (linkedAllocation) return null;
   const room = await db.prepare("SELECT room_number FROM rooms WHERE id = ?").get(roomId);
   const hodUser = await db.prepare("SELECT full_name, employee_id FROM users WHERE id = ?").get(hodUserId);
@@ -3832,10 +3955,10 @@ var duplicateRules = {
     { fields: ["school_id", "name"], label: "Department name in this school" }
   ],
   department_allocations: [
-    { fields: ["room_id", "department_id", "semester"], label: "Room allocation for this department and semester" }
+    { fields: ["room_id", "department_id", "semester", "academic_calendar_id"], label: "Room allocation for this department, semester, and academic calendar" }
   ],
   hod_room_allocations: [
-    { fields: ["room_id", "hod_user_id", "semester"], label: "Room allocation for this HOD and semester" }
+    { fields: ["room_id", "hod_user_id", "semester", "academic_calendar_id"], label: "Room allocation for this HOD, semester, and academic calendar" }
   ],
   academic_calendars: [
     { fields: ["calendar_id"], label: "Calendar ID" },
@@ -4625,6 +4748,9 @@ var normalizeBulkImportPayload = async (tableName, payload, existingItem, contex
   if (tableName === "batch_room_allocations") {
     nextPayload = await normalizeBatchRoomAllocationPayload(existingItem ? { ...existingItem, ...nextPayload } : nextPayload);
   }
+  if (tableName === "department_allocations" || tableName === "hod_room_allocations") {
+    nextPayload = await normalizeAcademicRoomAllocationPayload(tableName, existingItem ? { ...existingItem, ...nextPayload } : nextPayload);
+  }
   if (tableName === "schedules") {
     nextPayload = normalizeSchedulePayload(existingItem ? { ...existingItem, ...nextPayload } : nextPayload);
   }
@@ -4668,7 +4794,7 @@ var validateBulkImportPayload = async (tableName, payload, existingItem, context
   if (tableName === "batch_room_allocations") {
     const bookableError = await getBookableRoomError(nextRecord.room_id, context);
     if (bookableError) throw new Error(bookableError);
-    const departmentAllocationError = await getDepartmentAllocationLinkError(nextRecord.room_id, nextRecord.department_id, nextRecord.semester, context);
+    const departmentAllocationError = await getDepartmentAllocationLinkError(nextRecord.room_id, nextRecord.department_id, nextRecord.semester, context, nextRecord.academic_calendar_id);
     if (departmentAllocationError) throw new Error(departmentAllocationError);
     const overlapError = await getBatchAllocationOverlapError(
       nextRecord,
@@ -4691,6 +4817,7 @@ var validateBulkImportPayload = async (tableName, payload, existingItem, context
   }
 };
 await cleanupDuplicateSchedules();
+await syncAcademicAllocationLifecycles();
 await syncBatchAllocationStatuses();
 lastBatchSyncAt = Date.now();
 var isPastDateTime = (date, time) => {
@@ -4786,6 +4913,8 @@ var getSharedAvailabilitySnapshot = async ({
   allowedRoomIds = null
 }) => {
   await ensureBookingColumnsReady();
+  await ensureTemporaryRoomAllocationsTable();
+  await refreshTemporaryRoomAllocationStatuses();
   const [
     allRoomsRaw,
     roomsRaw,
@@ -4794,7 +4923,8 @@ var getSharedAvailabilitySnapshot = async ({
     batchAllocations,
     equipment,
     maintenance,
-    approvedBookings
+    approvedBookings,
+    temporaryAllocations
   ] = await Promise.all([
     db.prepare(`
       SELECT
@@ -4844,7 +4974,14 @@ var getSharedAvailabilitySnapshot = async ({
         status
       FROM maintenance
     `).all(),
-    db.prepare("SELECT room_id, faculty_name, event_name, purpose, purpose_type, timing_override, date, start_time, end_time, status FROM bookings WHERE date = ? AND status = 'Approved'").all(date)
+    db.prepare("SELECT room_id, faculty_name, event_name, purpose, purpose_type, timing_override, date, start_time, end_time, status FROM bookings WHERE date = ? AND status = 'Approved'").all(date),
+    db.prepare(`
+      SELECT room_id, purpose, request_type, allocation_note, approved_date, start_time, end_time, status
+      FROM temporary_room_allocations
+      WHERE approved_date = ?
+        AND status IN ('Upcoming', 'Active')
+        AND NOT (end_time <= ? OR start_time >= ?)
+    `).all(date, startTime, endTime)
   ]);
   const normalizedRoomType = normalizeRoomTypeValue(roomType);
   const normalizedEquipmentFilter = normalizeDuplicateValue(equipmentFilter || "");
@@ -4946,6 +5083,13 @@ var getSharedAvailabilitySnapshot = async ({
     if (!approvedBookingsByRoomId.has(key)) approvedBookingsByRoomId.set(key, []);
     approvedBookingsByRoomId.get(key)?.push(booking);
   });
+  const temporaryAllocationsByRoomId = /* @__PURE__ */ new Map();
+  temporaryAllocations.forEach((allocation) => {
+    const key = allocation.room_id?.toString();
+    if (!key) return;
+    if (!temporaryAllocationsByRoomId.has(key)) temporaryAllocationsByRoomId.set(key, []);
+    temporaryAllocationsByRoomId.get(key)?.push(allocation);
+  });
   const getAudienceLabel = (schedule) => {
     const parts = [
       schedule.program,
@@ -4965,6 +5109,7 @@ var getSharedAvailabilitySnapshot = async ({
     const roomMaintenance = activeMaintenanceByRoomId.get(roomKey) || [];
     const roomSchedules = scheduleByRoomId.get(roomKey) || [];
     const roomBookings = approvedBookingsByRoomId.get(roomKey) || [];
+    const roomTemporaryAllocations = temporaryAllocationsByRoomId.get(roomKey) || [];
     const roomDepartments = allocationNamesByRoomId.get(roomKey) || [];
     const currentDepartmentMatch = departmentId && allocationIdsByRoomId.get(roomKey)?.has(departmentId);
     const usageCount = roomSchedules.length + roomBookings.length;
@@ -5020,6 +5165,15 @@ var getSharedAvailabilitySnapshot = async ({
           Number(booking.timing_override || 0) === 1 ? "Temporary timing override for this booked period only" : ""
         ].filter(Boolean).join(" \u2022 ")
       ).join("; ");
+    } else if (roomTemporaryAllocations.length > 0) {
+      status = "Event Booked";
+      currentUsage = roomTemporaryAllocations[0]?.purpose || "Temporary room allocation";
+      statusReason = roomTemporaryAllocations.map((allocation) => [
+        allocation.purpose || "Temporary room allocation",
+        allocation.request_type ? `Request type: ${allocation.request_type}` : "",
+        allocation.allocation_note || "",
+        `Reserved ${allocation.start_time}-${allocation.end_time}`
+      ].filter(Boolean).join(" \u2022 ")).join("; ");
     }
     let recommendationScore = 0;
     if (status === "Available") {
@@ -5233,8 +5387,24 @@ var normalizeSpaceAssignmentPayload = async (payload) => {
   }
   if (assigneeType === "Official") {
     if (!next.official_user_id) throw new Error("Select the official receiving this space assignment.");
-    const official = await db.prepare("SELECT id FROM users WHERE id = ?").get(next.official_user_id);
+    const official = await db.prepare("SELECT id, role, designation FROM users WHERE id = ?").get(next.official_user_id);
     if (!official) throw new Error("Please select a valid official.");
+    const today = getCurrentScopedDate();
+    const activeResponsibilities = await db.prepare(`
+      SELECT pra.id
+      FROM official_responsibility_assignments pra
+      INNER JOIN personnel_designations pd ON pd.id = pra.designation_id
+      WHERE pra.user_id = ?
+        AND LOWER(COALESCE(pra.status, '')) = 'active'
+        AND (pra.effective_from IS NULL OR pra.effective_from = '' OR pra.effective_from <= ?)
+        AND (pra.effective_to IS NULL OR pra.effective_to = '' OR pra.effective_to >= ?)
+        AND LOWER(COALESCE(pd.status, '')) = 'active'
+      LIMIT 1
+    `).get(next.official_user_id, today, today);
+    const isHodOfficial = normalizeRoleLabel(official.role) === "hod" || isHodDesignationName(official.designation);
+    if (!activeResponsibilities && !isHodOfficial) {
+      throw new Error("Assign an active Leadership or Department Responsibility to this official before assigning space.");
+    }
     next.department_id = null;
   } else {
     if (!next.department_id) throw new Error("Select the department receiving this space assignment.");
@@ -5300,6 +5470,16 @@ var getApprovedBookingConflict = async (booking, excludeId) => {
     booking.start_time,
     booking.end_time
   );
+};
+var getTimetableBookingConflict = async (booking) => {
+  if (!booking?.room_id || !booking?.date || !booking?.start_time || !booking?.end_time) return null;
+  const effectiveSchedules = await getEffectiveSchedulesForDate(
+    booking.date,
+    (schedule) => idsEqual(schedule?.room_id, booking.room_id)
+  );
+  return effectiveSchedules.find(
+    (schedule) => timesOverlap(schedule.start_time, schedule.end_time, booking.start_time, booking.end_time)
+  ) || null;
 };
 var getDuplicateOpenBookingRequest = async (booking, excludeId) => {
   if (!booking?.requester_user_id && !booking?.faculty_name || !booking?.room_id || !booking?.date || !booking?.start_time || !booking?.end_time) return null;
@@ -5426,15 +5606,21 @@ var deriveTemporaryAllocationStatus = (date, startTime, endTime) => {
   if (now >= start && now < end) return "Active";
   return "Completed";
 };
-var getLatestDepartmentAllocationForRoom = async (roomId) => {
+var getLatestDepartmentAllocationForRoom = async (roomId, referenceDate) => {
   if (!roomId) return null;
   return await db.prepare(`
     SELECT *
     FROM department_allocations
     WHERE room_id = ?
-    ORDER BY id DESC
+      AND COALESCE(status, 'Active') != 'Released'
+      AND (start_date IS NULL OR start_date = '' OR start_date <= ?)
+      AND (end_date IS NULL OR end_date = '' OR end_date >= ?)
+    ORDER BY
+      CASE WHEN COALESCE(status, 'Active') = 'Active' THEN 0 ELSE 1 END,
+      end_date DESC,
+      id DESC
     LIMIT 1
-  `).get(roomId);
+  `).get(roomId, referenceDate || getCurrentIndiaDate(), referenceDate || getCurrentIndiaDate());
 };
 var refreshTemporaryRoomAllocationStatuses = async () => {
   await ensureTemporaryRoomAllocationsTable();
@@ -5512,7 +5698,7 @@ var syncTemporaryRoomAllocationForBooking = async (booking, actor) => {
     }
     return;
   }
-  const originalAllocation = await getLatestDepartmentAllocationForRoom(booking.room_id);
+  const originalAllocation = await getLatestDepartmentAllocationForRoom(booking.room_id, booking.date);
   const nextStatus = deriveTemporaryAllocationStatus(booking.date, booking.start_time, booking.end_time);
   const payload = [
     booking.request_group_id ?? null,
@@ -5652,7 +5838,7 @@ app.post("/api/room-classification-catalog/import", authenticate, async (req, re
   const types = Array.from(new Set((Array.isArray(req.body?.types) ? req.body.types : []).map(textCatalogValue).filter(Boolean)));
   const mappings = (Array.isArray(req.body?.mappings) ? req.body.mappings : []).map((item) => ({ category: textCatalogValue(item?.category), type: textCatalogValue(item?.type) })).filter((item) => item.category && item.type);
   if (categories.length === 0 || types.length === 0 || mappings.length === 0) {
-    return res.status(400).json({ error: "The D03 workbook must provide usage categories, room types, and category-to-room-type mappings." });
+    return res.status(400).json({ error: "The room classification workbook must provide usage categories, room types, and category-to-room-type mappings." });
   }
   if (categories.length > 500 || types.length > 5e3 || mappings.length > 1e4) {
     return res.status(400).json({ error: "The catalog import exceeds the permitted workbook size." });
@@ -5694,7 +5880,7 @@ app.post("/api/designation-catalog/import", authenticate, async (req, res) => {
   const designations = (Array.isArray(req.body?.designations) ? req.body.designations : []).map((item) => ({ name: textCatalogValue(item?.name), roleNature: textCatalogValue(item?.roleNature) })).filter((item) => item.name);
   const mappings = (Array.isArray(req.body?.mappings) ? req.body.mappings : []).map((item) => ({ category: textCatalogValue(item?.category), designation: textCatalogValue(item?.designation) })).filter((item) => item.category && item.designation);
   if (categories.length === 0 || designations.length === 0 || mappings.length === 0) {
-    return res.status(400).json({ error: "The D04 workbook must provide functional categories, designations, and category-to-designation mappings." });
+    return res.status(400).json({ error: "The personnel designation workbook must provide functional categories, designations, and category-to-designation mappings." });
   }
   if (categories.length > 500 || designations.length > 5e3 || mappings.length > 1e4) {
     return res.status(400).json({ error: "The designation import exceeds the permitted workbook size." });
@@ -6310,6 +6496,16 @@ var createCrudRoutes = (tableName, idField = "id") => {
     if (DESIGNATION_CATALOG_TABLES.has(tableName) && !canManageDesignationCatalog(req.user?.role)) {
       return res.status(403).json({ error: "Only Admin or Master Admin can manage the designation catalog." });
     }
+    if (OFFICIAL_RESPONSIBILITY_TABLES.has(tableName) && !canManageOfficialResponsibilities(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can manage official responsibilities." });
+    }
+    if (tableName === "official_responsibility_assignments") {
+      try {
+        await assertNotHodOfficialResponsibility(req.body);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+    }
     if (tableName === "users" && !req.body.password) {
       req.body.password = "Welcome123";
     }
@@ -6362,6 +6558,9 @@ var createCrudRoutes = (tableName, idField = "id") => {
       if (tableName === "academic_calendars") {
         req.body = await normalizeAcademicCalendarPayload(req.body);
       }
+      if (tableName === "department_allocations" || tableName === "hod_room_allocations") {
+        req.body = await normalizeAcademicRoomAllocationPayload(tableName, req.body);
+      }
       if (tableName === "timing_profiles") {
         req.body = await normalizeTimingProfilePayload(req.body);
       }
@@ -6408,7 +6607,7 @@ var createCrudRoutes = (tableName, idField = "id") => {
           if (!req.body.department_id || !accessibleDepartmentIds.has(req.body.department_id.toString())) {
             return res.status(403).json({ error: "You can map rooms only for your assigned departments." });
           }
-          const hodRoomAllocationError = await getHodRoomAllocationLinkError(req.body.room_id, req.user?.id, req.body.semester);
+          const hodRoomAllocationError = await getHodRoomAllocationLinkError(req.body.room_id, req.user?.id, req.body.semester, req.body.academic_calendar_id);
           if (hodRoomAllocationError) return res.status(400).json({ error: hodRoomAllocationError });
         }
         const room = await db.prepare("SELECT room_number, capacity, room_type, is_bookable FROM rooms WHERE id = ?").get(req.body.room_id);
@@ -6437,7 +6636,7 @@ var createCrudRoutes = (tableName, idField = "id") => {
       if (tableName === "batch_room_allocations") {
         const bookableError = await getBookableRoomError(req.body.room_id);
         if (bookableError) return res.status(400).json({ error: bookableError });
-        const departmentAllocationError = await getDepartmentAllocationLinkError(req.body.room_id, req.body.department_id, req.body.semester);
+        const departmentAllocationError = await getDepartmentAllocationLinkError(req.body.room_id, req.body.department_id, req.body.semester, void 0, req.body.academic_calendar_id);
         if (departmentAllocationError) return res.status(400).json({ error: departmentAllocationError });
         const overlapError = await getBatchAllocationOverlapError(req.body);
         if (overlapError) return res.status(400).json({ error: overlapError });
@@ -6508,6 +6707,10 @@ var createCrudRoutes = (tableName, idField = "id") => {
         const conflictingBooking = await getApprovedBookingConflict(req.body);
         if (conflictingBooking) {
           return res.status(400).json({ error: "This room already has an approved booking for the selected time slot." });
+        }
+        const timetableConflict = await getTimetableBookingConflict(req.body);
+        if (timetableConflict) {
+          return res.status(400).json({ error: "This room has a timetable session during the selected time slot. Choose another vacant room or time." });
         }
         const temporaryConflict = await getTemporaryAllocationConflict(req.body.room_id, req.body.date, req.body.start_time, req.body.end_time);
         if (temporaryConflict) {
@@ -6606,6 +6809,16 @@ var createCrudRoutes = (tableName, idField = "id") => {
     if (DESIGNATION_CATALOG_TABLES.has(tableName) && !canManageDesignationCatalog(req.user?.role)) {
       return res.status(403).json({ error: "Only Admin or Master Admin can manage the designation catalog." });
     }
+    if (OFFICIAL_RESPONSIBILITY_TABLES.has(tableName) && !canManageOfficialResponsibilities(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can manage official responsibilities." });
+    }
+    if (tableName === "official_responsibility_assignments") {
+      try {
+        await assertNotHodOfficialResponsibility(req.body);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+    }
     if (tableName === "users" && !req.body.password) {
       delete req.body.password;
     }
@@ -6665,6 +6878,9 @@ var createCrudRoutes = (tableName, idField = "id") => {
       if (tableName === "academic_calendars") {
         req.body = await normalizeAcademicCalendarPayload({ ...existingItem, ...req.body });
       }
+      if (tableName === "department_allocations" || tableName === "hod_room_allocations") {
+        req.body = await normalizeAcademicRoomAllocationPayload(tableName, { ...existingItem, ...req.body });
+      }
       if (tableName === "timing_profiles") {
         req.body = await normalizeTimingProfilePayload({ ...existingItem, ...req.body });
       }
@@ -6705,7 +6921,7 @@ var createCrudRoutes = (tableName, idField = "id") => {
           if (!nextAllocation.department_id || !accessibleDepartmentIds.has(nextAllocation.department_id.toString())) {
             return res.status(403).json({ error: "You can map rooms only for your assigned departments." });
           }
-          const hodRoomAllocationError = await getHodRoomAllocationLinkError(nextAllocation.room_id, req.user?.id, nextAllocation.semester);
+          const hodRoomAllocationError = await getHodRoomAllocationLinkError(nextAllocation.room_id, req.user?.id, nextAllocation.semester, nextAllocation.academic_calendar_id);
           if (hodRoomAllocationError) return res.status(400).json({ error: hodRoomAllocationError });
         }
         const room = await db.prepare("SELECT room_number, capacity, room_type, is_bookable FROM rooms WHERE id = ?").get(nextAllocation.room_id);
@@ -6745,7 +6961,7 @@ var createCrudRoutes = (tableName, idField = "id") => {
         const nextAllocation = { ...existingItem, ...req.body };
         const bookableError = await getBookableRoomError(nextAllocation.room_id);
         if (bookableError) return res.status(400).json({ error: bookableError });
-        const departmentAllocationError = await getDepartmentAllocationLinkError(nextAllocation.room_id, nextAllocation.department_id, nextAllocation.semester);
+        const departmentAllocationError = await getDepartmentAllocationLinkError(nextAllocation.room_id, nextAllocation.department_id, nextAllocation.semester, void 0, nextAllocation.academic_calendar_id);
         if (departmentAllocationError) return res.status(400).json({ error: departmentAllocationError });
         const overlapError = await getBatchAllocationOverlapError(nextAllocation, req.params.id);
         if (overlapError) return res.status(400).json({ error: overlapError });
@@ -6791,6 +7007,9 @@ var createCrudRoutes = (tableName, idField = "id") => {
           if (!isDepartmentHod) {
             return res.status(403).json({ error: "Only the respective department HOD can recommend this room request." });
           }
+          if (isRequester) {
+            return res.status(403).json({ error: "An HOD cannot recommend their own room request. It must be decided by the authorised higher approver." });
+          }
           if (existingItem.status !== "Pending") {
             return res.status(400).json({ error: "Only pending requests can be recommended by HOD." });
           }
@@ -6831,6 +7050,10 @@ var createCrudRoutes = (tableName, idField = "id") => {
           const conflictingBooking = await getApprovedBookingConflict(nextBooking, req.params.id);
           if (conflictingBooking) {
             return res.status(400).json({ error: "This room already has an approved booking for the selected time slot." });
+          }
+          const timetableConflict = await getTimetableBookingConflict(nextBooking);
+          if (timetableConflict) {
+            return res.status(400).json({ error: "This room has a timetable session during the selected time slot. Choose another vacant room or time." });
           }
           const temporaryConflict = await getTemporaryAllocationConflict(nextBooking.room_id, nextBooking.date, nextBooking.start_time, nextBooking.end_time, req.params.id);
           if (temporaryConflict) {
@@ -6949,6 +7172,9 @@ var createCrudRoutes = (tableName, idField = "id") => {
     if (DESIGNATION_CATALOG_TABLES.has(tableName) && !canManageDesignationCatalog(req.user?.role)) {
       return res.status(403).json({ error: "Only Admin or Master Admin can reset the designation catalog." });
     }
+    if (OFFICIAL_RESPONSIBILITY_TABLES.has(tableName) && !canManageOfficialResponsibilities(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can reset official responsibilities." });
+    }
     try {
       if (tableName === "department_allocations") {
         const dependentCount = await db.prepare("SELECT COUNT(*) as total FROM batch_room_allocations").get();
@@ -6965,6 +7191,21 @@ var createCrudRoutes = (tableName, idField = "id") => {
       if (tableName === "users") {
         await db.prepare(`DELETE FROM user_school_assignments`).run();
         await db.prepare(`DELETE FROM user_department_assignments`).run();
+      }
+      if (tableName === "custom_roles") {
+        const assignedRoles = await db.prepare(`
+          SELECT cr.role_name, COUNT(u.id) AS user_count
+          FROM custom_roles cr
+          JOIN users u ON LOWER(TRIM(u.role)) = LOWER(TRIM(cr.role_name))
+          GROUP BY cr.id, cr.role_name
+          HAVING COUNT(u.id) > 0
+          ORDER BY cr.role_name
+          LIMIT 5
+        `).all();
+        if (assignedRoles.length > 0) {
+          const names = assignedRoles.map((role) => `${role.role_name} (${role.user_count})`).join(", ");
+          return res.status(400).json({ error: `Cannot reset the Application Role Catalog because these roles are assigned to users: ${names}. Reassign those users or mark the roles Inactive instead.` });
+        }
       }
       await db.prepare(`DELETE FROM ${tableName}`).run();
       bustServerCache(tableName);
@@ -6992,6 +7233,9 @@ var createCrudRoutes = (tableName, idField = "id") => {
     if (DESIGNATION_CATALOG_TABLES.has(tableName) && !canManageDesignationCatalog(req.user?.role)) {
       return res.status(403).json({ error: "Only Admin or Master Admin can remove designation catalog records." });
     }
+    if (OFFICIAL_RESPONSIBILITY_TABLES.has(tableName) && !canManageOfficialResponsibilities(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can remove official responsibilities." });
+    }
     try {
       const existingItem = await db.prepare(`SELECT * FROM ${tableName} WHERE ${idField} = ?`).get(req.params.id);
       if (tableName === "users" && !await canActorManageExistingUser(req.user, existingItem)) {
@@ -7000,6 +7244,16 @@ var createCrudRoutes = (tableName, idField = "id") => {
       if (tableName === "users") {
         await db.prepare(`DELETE FROM user_school_assignments WHERE user_id = ?`).run(req.params.id);
         await db.prepare(`DELETE FROM user_department_assignments WHERE user_id = ?`).run(req.params.id);
+      }
+      if (tableName === "custom_roles" && existingItem?.role_name) {
+        const assignedCount = await db.prepare(`
+          SELECT COUNT(*) AS total
+          FROM users
+          WHERE LOWER(TRIM(role)) = LOWER(TRIM(?))
+        `).get(existingItem.role_name);
+        if ((Number(assignedCount?.total) || 0) > 0) {
+          return res.status(400).json({ error: `This application role is assigned to ${assignedCount.total} user(s). Reassign those users or set the role to Inactive instead.` });
+        }
       }
       if (tableName === "department_allocations" && existingItem) {
         const dependentBatchAllocations = await countDependentBatchRoomAllocations(
@@ -7452,6 +7706,7 @@ createCrudRoutes("room_type_usage_mappings");
 createCrudRoutes("functional_categories");
 createCrudRoutes("personnel_designations");
 createCrudRoutes("designation_category_mappings");
+createCrudRoutes("official_responsibility_assignments");
 createCrudRoutes("campuses");
 createCrudRoutes("buildings");
 createCrudRoutes("blocks");
@@ -8371,6 +8626,7 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
   const roomType = normalizeRoomTypeValue(req.query.roomType);
   const minCapacityRaw = req.query.minCapacity?.toString().trim() || "";
   const equipmentFilter = req.query.equipment?.toString().trim() || "";
+  const availableOnly = req.query.availableOnly?.toString() === "1";
   if (!date || !startTime || !endTime) {
     return res.status(400).json({ error: "Date, start time, and end time are required." });
   }
@@ -8403,13 +8659,14 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
       visibilityScope: "live",
       allowedRoomIds: scopedRoomIds
     });
+    const responseRooms = availableOnly ? snapshot.rooms.filter((room) => room.availableForBooking) : snapshot.rooms;
     res.json({
       summary: snapshot.summary,
       recommendedRooms: snapshot.recommendedRooms.map((room) => {
         const { _sourceRoom, ...payload } = room;
         return payload;
       }),
-      rooms: snapshot.rooms.map((room) => {
+      rooms: responseRooms.map((room) => {
         const { _sourceRoom, ...payload } = room;
         return payload;
       })

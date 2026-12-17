@@ -4595,100 +4595,175 @@ function DependencyGuard({ children, dependencies }: { children: React.ReactNode
   return <>{children}</>;
 }
 
-function Sidebar() {
+function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMobile: () => void }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [expandedMenuItems, setExpandedMenuItems] = useState<Record<string, boolean>>({});
+  const [isCollapsed, setIsCollapsed] = useState(() => localStorage.getItem('smart-campus-sidebar-collapsed') === 'true');
   const approvalRoles = ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)', 'Deputy Dean (P&M)'];
   const executiveMenuRoles = ['Vice Chancellor', 'Pro-Chancellor', 'Registrar'];
 
   const customAccessPaths = user?.access_paths?.split(',').map((path: string) => path.trim()).filter(Boolean) || [];
-  const menuItems = [
+  const displayCollapsed = isCollapsed && !mobileOpen;
+  useEffect(() => {
+    localStorage.setItem('smart-campus-sidebar-collapsed', String(isCollapsed));
+  }, [isCollapsed]);
+  const menuItems: any[] = [
     { name: 'Dashboard', icon: LayoutDashboard, path: '/', roles: ['Administrator', 'Admin', 'Master Admin', 'Faculty', 'HOD', 'Dean', 'Timetable Coordinator', 'Event Coordinator', 'Dean (P&M)', 'Deputy Dean (P&M)', 'Maintenance Staff', 'Infrastructure Manager', ...executiveMenuRoles] },
-    { name: 'User Management', icon: Users, path: '/users', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
-    { name: 'Application Role Catalog', icon: Users, path: '/role-catalog', roles: ['Administrator', 'Admin', 'Master Admin'] },
-    { name: 'Designation Catalog', icon: Users, path: '/designation-catalog', roles: ['Administrator', 'Admin', 'Master Admin'] },
-    { name: 'Room Classification Catalog', icon: DoorOpen, path: '/room-classification-catalog', roles: ['Administrator', 'Admin', 'Master Admin'] },
-    { name: 'Campus Management', icon: Globe, path: '/campuses', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
-    { name: 'Building Management', icon: Building2, path: '/buildings', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
-    { name: 'Block Management', icon: Layers, path: '/blocks', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
-    { name: 'Floor Management', icon: Layers, path: '/floors', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
-    { name: 'Room Management', icon: DoorOpen, path: '/rooms', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
-    { name: 'Camera Surveillance', icon: Camera, path: '/camera-surveillance', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
-    { name: 'School Management', icon: BookOpen, path: '/schools', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
-    { name: 'Department Management', icon: Layers, path: '/departments', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
-    { name: 'HOD Management', icon: Users, path: '/hods', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
-    { name: 'Space Assignments', icon: DoorOpen, path: '/space-assignments', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
-    { name: 'Faculty Directory', icon: Users, path: '/faculties', roles: ['Administrator', 'Admin', 'Master Admin', 'Faculty', 'HOD', 'Dean', 'Timetable Coordinator', 'Dean (P&M)', 'Deputy Dean (P&M)', ...executiveMenuRoles] },
-    { name: 'Faculty Profile Management', icon: FileSpreadsheet, path: '/faculty-management', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
-    { name: 'Timing Profile Management', icon: Clock, path: '/timing-profiles', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'] },
-    { name: 'Academic Calendar', icon: Calendar, path: '/academic-calendars', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'] },
-    { name: 'HOD Room Allocation', icon: DoorOpen, path: '/hod-room-allocation', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
-    { name: 'Department Room Mapping', icon: DoorOpen, path: '/dept-allocation', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'] },
-    { name: 'Batch Room Allocation', icon: DoorOpen, path: '/batch-room-allocations', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'] },
-    { name: 'Equipment Management', icon: Wrench, path: '/equipment', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Maintenance Staff', 'Dean (P&M)'] },
-    { name: 'Schedule Records', icon: Calendar, path: '/scheduling', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator'] },
-    { name: 'Timetable View', icon: Clock, path: '/timetable', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator'] },
-    { name: 'Digital Twin', icon: Globe, path: '/digital-twin', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean', 'HOD', ...executiveMenuRoles] },
-    { name: 'Live Availability', icon: MapIcon, path: '/live-availability', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator', 'Faculty', 'Event Coordinator', 'Infrastructure Manager', ...executiveMenuRoles] },
-    { name: 'Room Bookings', icon: BookOpen, path: '/bookings', roles: [...approvalRoles, 'Dean'] },
-    { name: 'Room Requests', icon: BookOpen, path: '/bookings', roles: ['Faculty', 'HOD', 'Event Coordinator'] },
-    { name: 'AI Room Recommendation', icon: BrainCircuit, path: '/ai-allocation', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)', 'Deputy Dean (P&M)'] },
-    { name: 'Maintenance', icon: Wrench, path: '/maintenance', roles: ['Administrator', 'Admin', 'Master Admin', 'Maintenance Staff', 'Infrastructure Manager', 'Dean (P&M)'] },
-    { name: 'Analytics', icon: BarChart3, path: '/analytics', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)', ...executiveMenuRoles] },
-    { name: 'Utilization Reports', icon: FileText, path: '/reports', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)', ...executiveMenuRoles] },
-    { name: 'Performance Insights', icon: Activity, path: '/performance-insights', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager'] },
+    {
+      name: 'Infrastructure & Rooms', icon: Building2, roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'], children: [
+        { name: 'Campus Management', icon: Globe, path: '/campuses', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
+        { name: 'Building Management', icon: Building2, path: '/buildings', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
+        { name: 'Block Management', icon: Layers, path: '/blocks', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
+        { name: 'Floor Management', icon: Layers, path: '/floors', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
+        { name: 'Room Management', icon: DoorOpen, path: '/rooms', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
+        { name: 'Room Classification Catalog', icon: DoorOpen, path: '/room-classification-catalog', roles: ['Administrator', 'Admin', 'Master Admin'] },
+        { name: 'Equipment Management', icon: Wrench, path: '/equipment', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Maintenance Staff', 'Dean (P&M)'] },
+        { name: 'Camera Surveillance', icon: Camera, path: '/camera-surveillance', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
+        { name: 'Digital Twin', icon: Globe, path: '/digital-twin', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean', 'HOD', ...executiveMenuRoles] },
+        { name: 'Maintenance', icon: Wrench, path: '/maintenance', roles: ['Administrator', 'Admin', 'Master Admin', 'Maintenance Staff', 'Infrastructure Manager', 'Dean (P&M)'] },
+      ],
+    },
+    {
+      name: 'Academic Structure', icon: BookOpen, roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'], children: [
+        { name: 'School Management', icon: BookOpen, path: '/schools', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
+        { name: 'Department Management', icon: Layers, path: '/departments', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
+      ],
+    },
+    {
+      name: 'University Officials', icon: Users, roles: ['Administrator', 'Admin', 'Master Admin'], children: [
+        { name: 'Designation Catalog', icon: Users, path: '/designation-catalog', roles: ['Administrator', 'Admin', 'Master Admin'] },
+        { name: 'Leadership Assignments', icon: Users, path: '/official-responsibilities?section=leadership', roles: ['Administrator', 'Admin', 'Master Admin'] },
+        { name: 'Department Responsibilities', icon: Users, roles: ['Administrator', 'Admin', 'Master Admin'], children: [
+          { name: 'HOD Assignments', icon: Users, path: '/hods', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
+          { name: 'Other Responsibilities', icon: Users, path: '/official-responsibilities?section=department', roles: ['Administrator', 'Admin', 'Master Admin'] },
+        ] },
+        { name: 'Space Assignments', icon: DoorOpen, path: '/space-assignments', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
+      ],
+    },
+    {
+      name: 'Academic Operations', icon: Calendar, roles: ['Administrator', 'Admin', 'Master Admin', 'Faculty', 'HOD', 'Dean', 'Timetable Coordinator', 'Event Coordinator', 'Infrastructure Manager', 'Dean (P&M)', 'Deputy Dean (P&M)', ...executiveMenuRoles], children: [
+        { name: 'Faculty Directory', icon: Users, path: '/faculties', roles: ['Administrator', 'Admin', 'Master Admin', 'Faculty', 'HOD', 'Dean', 'Timetable Coordinator', 'Dean (P&M)', 'Deputy Dean (P&M)', ...executiveMenuRoles] },
+        { name: 'Faculty Profile Management', icon: FileSpreadsheet, path: '/faculty-management', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
+        { name: 'Timing Profile Management', icon: Clock, path: '/timing-profiles', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'] },
+        { name: 'Academic Calendar', icon: Calendar, path: '/academic-calendars', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'] },
+        { name: 'Academic Room Allocation', icon: DoorOpen, roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'], children: [
+          { name: 'School-HOD Academic Room Allocation', icon: DoorOpen, path: '/hod-room-allocation', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)'] },
+          { name: 'Department Room Mapping', icon: DoorOpen, path: '/dept-allocation', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'] },
+          { name: 'Batch Room Allocation', icon: DoorOpen, path: '/batch-room-allocations', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'HOD', 'Dean (P&M)'] },
+        ] },
+        { name: 'Schedule Records', icon: Calendar, path: '/scheduling', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator'] },
+        { name: 'Timetable View', icon: Clock, path: '/timetable', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator'] },
+        { name: 'Vacant Rooms', icon: DoorOpen, path: '/vacant-rooms', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator', 'Faculty', 'Event Coordinator', 'Infrastructure Manager', ...executiveMenuRoles] },
+        { name: 'Live Availability', icon: MapIcon, path: '/live-availability', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator', 'Faculty', 'Event Coordinator', 'Infrastructure Manager', ...executiveMenuRoles] },
+        { name: 'Room Bookings', icon: BookOpen, path: '/bookings', roles: [...approvalRoles, 'Dean'] },
+        { name: 'Room Requests', icon: BookOpen, path: '/bookings', roles: ['Faculty', 'HOD', 'Event Coordinator'] },
+      ],
+    },
+    {
+      name: 'Planning & Insights', icon: BarChart3, roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)', 'Deputy Dean (P&M)', ...executiveMenuRoles], children: [
+        { name: 'AI Room Recommendation', icon: BrainCircuit, path: '/ai-allocation', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)', 'Deputy Dean (P&M)'] },
+        { name: 'Analytics', icon: BarChart3, path: '/analytics', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)', ...executiveMenuRoles] },
+        { name: 'Utilization Reports', icon: FileText, path: '/reports', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager', 'Dean (P&M)', ...executiveMenuRoles] },
+        { name: 'Performance Insights', icon: Activity, path: '/performance-insights', roles: ['Administrator', 'Admin', 'Master Admin', 'Infrastructure Manager'] },
+      ],
+    },
+    {
+      name: 'Administration', icon: Users, roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'], children: [
+        { name: 'User Management', icon: Users, path: '/users', roles: ['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)'] },
+        { name: 'Application Role Catalog', icon: Users, path: '/role-catalog', roles: ['Administrator', 'Admin', 'Master Admin'] },
+      ],
+    },
   ];
 
-  const filteredMenu = menuItems.filter(item => item.roles.includes(user?.role) || customAccessPaths.includes(item.path));
+  const canAccessMenuItem = (item: any): boolean =>
+    item.roles?.includes(user?.role) ||
+    (!!item.path && customAccessPaths.includes(item.path)) ||
+    item.children?.some((child: any) => canAccessMenuItem(child));
+  const filterMenuItems = (items: any[]): any[] => items
+    .filter(canAccessMenuItem)
+    .map(item => ({ ...item, children: item.children ? filterMenuItems(item.children) : undefined }));
+  const filteredMenu = filterMenuItems(menuItems);
+  const isCurrentMenuPath = (path?: string) => !!path && `${location.pathname}${location.search}` === path;
+  const containsCurrentPath = (item: any): boolean => isCurrentMenuPath(item.path) || item.children?.some((child: any) => containsCurrentPath(child));
+  const renderMenuItem = (item: any, depth = 0): React.ReactNode => {
+    const hasChildren = Array.isArray(item.children) && item.children.length > 0;
+    const isExpanded = expandedMenuItems[item.name] ?? containsCurrentPath(item);
+    const Icon = item.icon || Users;
+    const sharedClassName = `flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors group ${depth > 0 ? 'text-slate-400 hover:bg-slate-800 hover:text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'} ${displayCollapsed ? 'justify-center px-2' : ''}`;
+    return (
+      <div key={`${depth}-${item.name}`}>
+        {hasChildren ? (
+          <button type="button" title={displayCollapsed ? item.name : undefined} aria-label={item.name} onClick={() => {
+            if (displayCollapsed) {
+              setIsCollapsed(false);
+              setExpandedMenuItems(current => ({ ...current, [item.name]: true }));
+              return;
+            }
+            setExpandedMenuItems(current => ({ ...current, [item.name]: !(current[item.name] ?? containsCurrentPath(item)) }));
+          }} className={sharedClassName} style={{ paddingLeft: displayCollapsed ? '8px' : `${12 + depth * 16}px` }}>
+            <Icon size={18} className="group-hover:text-emerald-400 transition-colors" />
+            {!displayCollapsed && <span className="flex-1 text-sm font-medium">{item.name}</span>}
+            {!displayCollapsed && (isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />)}
+          </button>
+        ) : (
+          <Link to={item.path} onClick={onCloseMobile} title={displayCollapsed ? item.name : undefined} aria-label={item.name} className={`${sharedClassName} ${isCurrentMenuPath(item.path) ? 'bg-slate-800 text-white' : ''}`} style={{ paddingLeft: displayCollapsed ? '8px' : `${12 + depth * 16}px` }}>
+            <Icon size={17} className="group-hover:text-emerald-400 transition-colors" />
+            {!displayCollapsed && <span className="text-sm font-medium">{item.name}</span>}
+          </Link>
+        )}
+        {hasChildren && !displayCollapsed && isExpanded && <div className="mt-1 space-y-1 border-l border-slate-700/80 ml-5">{item.children.map((child: any) => renderMenuItem(child, depth + 1))}</div>}
+      </div>
+    );
+  };
 
   return (
-    <div className="w-64 bg-slate-900 text-white h-screen flex flex-col sticky top-0">
-      <div className="p-6 border-b border-slate-800">
-        <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
+    <div className={`${displayCollapsed ? 'w-20' : 'w-64'} fixed inset-y-0 left-0 z-50 flex h-screen -translate-x-full flex-col bg-slate-900 text-white transition-[width,transform] duration-200 ${mobileOpen ? 'translate-x-0' : ''} md:sticky md:top-0 md:z-auto md:translate-x-0`}>
+      <div className={`${displayCollapsed ? 'p-4' : 'p-6'} border-b border-slate-800`}>
+        <div className={`flex items-center ${displayCollapsed ? 'justify-center' : 'justify-between'} gap-2`}>
+          <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
           <div className="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center">
             <Building2 size={20} />
           </div>
-          MBU SmartCampus AI
-        </h1>
-        <p className="text-[10px] text-slate-400 mt-1 uppercase tracking-widest font-semibold">Infrastructure Management</p>
+          {!displayCollapsed && 'MBU SmartCampus AI'}
+          </h1>
+          <button type="button" onClick={() => setIsCollapsed(value => !value)} title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} className="hidden rounded-lg p-2 text-slate-300 hover:bg-slate-800 hover:text-white md:block">
+            {isCollapsed ? <Menu size={18} /> : <ChevronRight size={18} />}
+          </button>
+        </div>
+        {!displayCollapsed && <p className="text-[10px] text-slate-400 mt-1 uppercase tracking-widest font-semibold">Infrastructure Management</p>}
       </div>
       
-      <nav className="flex-1 overflow-y-auto p-4 space-y-1 custom-scrollbar">
-        {filteredMenu.map((item) => (
-          <Link
-            key={item.name}
-            to={item.path}
-            className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white transition-colors group"
-          >
-            <item.icon size={18} className="group-hover:text-emerald-400 transition-colors" />
-            <span className="text-sm font-medium">{item.name}</span>
-          </Link>
-        ))}
+      <nav className={`${displayCollapsed ? 'p-2' : 'p-4'} flex-1 overflow-y-auto space-y-1 custom-scrollbar`}>
+        {filteredMenu.map(item => renderMenuItem(item))}
       </nav>
 
-      <div className="p-4 border-t border-slate-800">
-        <div className="flex items-center gap-3 mb-4 px-2">
+      <div className={`${displayCollapsed ? 'p-2' : 'p-4'} border-t border-slate-800`}>
+        <div className={`flex items-center gap-3 mb-4 ${displayCollapsed ? 'justify-center' : 'px-2'}`}>
           <div className="w-10 h-10 rounded-full bg-slate-700 flex items-center justify-center text-sm font-bold">
             {user?.name?.charAt(0)}
           </div>
-          <div className="flex-1 min-w-0">
+          {!displayCollapsed && <div className="flex-1 min-w-0">
             <p className="text-sm font-semibold truncate">{user?.name}</p>
             <p className="text-xs text-slate-400 truncate">{user?.role}</p>
-          </div>
+          </div>}
         </div>
         <button
-          onClick={() => { logout(); navigate('/login'); }}
-          className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors"
+          onClick={() => { onCloseMobile(); logout(); navigate('/login'); }}
+          title={displayCollapsed ? 'Logout' : undefined}
+          aria-label="Logout"
+          className={`${displayCollapsed ? 'justify-center px-2' : 'w-full px-3'} flex items-center gap-3 py-2 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors`}
         >
           <LogOut size={18} />
-          <span className="text-sm font-medium">Logout</span>
+          {!displayCollapsed && <span className="text-sm font-medium">Logout</span>}
         </button>
       </div>
     </div>
   );
 }
 
-function Header({ title }: { title: string }) {
+function Header({ title, onOpenNavigation }: { title: string; onOpenNavigation: () => void }) {
   const { user } = useAuth();
   const [notifications, setNotifications] = useState<any[]>([]);
   const [open, setOpen] = useState(false);
@@ -4854,8 +4929,13 @@ function Header({ title }: { title: string }) {
   const unreadCount = notifications.filter((notification: any) => !isNotificationRead(notification)).length;
 
   return (
-    <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-8 sticky top-0 z-10">
-      <h2 className="text-lg font-bold text-slate-800">{title}</h2>
+    <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-4 md:px-8 sticky top-0 z-10">
+      <div className="flex items-center gap-3 min-w-0">
+        <button type="button" onClick={onOpenNavigation} aria-label="Open navigation" title="Open navigation" className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 md:hidden">
+          <Menu size={20} />
+        </button>
+        <h2 className="truncate text-lg font-bold text-slate-800">{title}</h2>
+      </div>
       <div className="flex items-center gap-4">
         <div ref={notificationPanelRef} className="relative">
           <button
@@ -4914,12 +4994,14 @@ function Header({ title }: { title: string }) {
 }
 
 function Layout({ children, title }: { children: React.ReactNode, title: string }) {
+  const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   return (
     <div className="flex min-h-screen bg-slate-50">
-      <Sidebar />
+      {mobileNavigationOpen && <button type="button" aria-label="Close navigation" onClick={() => setMobileNavigationOpen(false)} className="fixed inset-0 z-40 bg-slate-950/50 md:hidden" />}
+      <Sidebar mobileOpen={mobileNavigationOpen} onCloseMobile={() => setMobileNavigationOpen(false)} />
       <div className="flex-1 flex flex-col">
-        <Header title={title} />
-        <main className="p-8 flex-1 overflow-auto">
+        <Header title={title} onOpenNavigation={() => setMobileNavigationOpen(true)} />
+        <main className="p-4 md:p-8 flex-1 overflow-auto">
           {children}
         </main>
       </div>
@@ -5311,6 +5393,7 @@ export default function App() {
           } />
 
           <Route path="/users" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)']}><Layout title="User Management"><UserManagement /></Layout></ProtectedRoute>} />
+          <Route path="/official-responsibilities" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="University Officials & Responsibilities"><OfficialResponsibilitiesManagement /></Layout></ProtectedRoute>} />
           <Route path="/role-catalog" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="Application Role Catalog"><RoleCatalogManagement /></Layout></ProtectedRoute>} />
           <Route path="/designation-catalog" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="Designation Catalog"><DesignationCatalogManagement /></Layout></ProtectedRoute>} />
           <Route path="/room-classification-catalog" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="Room Classification Catalog"><RoomClassificationCatalogManagement /></Layout></ProtectedRoute>} />
@@ -5558,6 +5641,15 @@ export default function App() {
           <Route path="/live-availability" element={
             <ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Dean', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator', 'Faculty', 'Event Coordinator', 'Infrastructure Manager', 'Vice Chancellor', 'Pro-Chancellor', 'Registrar']}>
               <Layout title="Live Room Availability">
+                <DependencyGuard dependencies={[{ table: 'rooms', label: 'Rooms' }]}>
+                  <LiveRoomAvailability />
+                </DependencyGuard>
+              </Layout>
+            </ProtectedRoute>
+          } />
+          <Route path="/vacant-rooms" element={
+            <ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Dean', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator', 'Faculty', 'Event Coordinator', 'Infrastructure Manager', 'Vice Chancellor', 'Pro-Chancellor', 'Registrar']}>
+              <Layout title="Vacant Rooms">
                 <DependencyGuard dependencies={[{ table: 'rooms', label: 'Rooms' }]}>
                   <LiveRoomAvailability />
                 </DependencyGuard>
@@ -9371,17 +9463,23 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
   const [schools, setSchools] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [customRoles, setCustomRoles] = useState<any[]>([]);
+  const [officialResponsibilities, setOfficialResponsibilities] = useState<any[]>([]);
+  const [designations, setDesignations] = useState<any[]>([]);
   useEffect(() => {
-    fetchSharedLookupJsons(['/api/schools', '/api/departments', '/api/custom_roles'])
-      .then(([schoolData, departmentData, customRoleData]) => {
+    fetchSharedLookupJsons(['/api/schools', '/api/departments', '/api/custom_roles', '/api/official_responsibility_assignments', '/api/personnel_designations'])
+      .then(([schoolData, departmentData, customRoleData, responsibilityData, designationData]) => {
         setSchools(Array.isArray(schoolData) ? schoolData : []);
         setDepartments(Array.isArray(departmentData) ? departmentData : []);
         setCustomRoles(Array.isArray(customRoleData) ? customRoleData : []);
+        setOfficialResponsibilities(Array.isArray(responsibilityData) ? responsibilityData : []);
+        setDesignations(Array.isArray(designationData) ? designationData : []);
       })
       .catch(() => {
         setSchools([]);
         setDepartments([]);
         setCustomRoles([]);
+        setOfficialResponsibilities([]);
+        setDesignations([]);
       });
   }, []);
 
@@ -9398,6 +9496,24 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
         ...(userManagementPolicy?.creatableRoles || []),
         ...(isAdminRole(user?.role) ? activeCustomRoleOptions : []),
       ])).sort((a, b) => a.localeCompare(b));
+  const applicationAccessRoleOptions = manageableRoleOptions.map(role => ({
+    value: role,
+    label: `${role}${activeCustomRoleOptions.includes(role) ? ' (custom access)' : ' (system access)'}`,
+  }));
+  const getActiveUniversityDesignations = (userId: any) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const names = officialResponsibilities
+      .filter(assignment =>
+        idsMatch(assignment.user_id, userId)
+        && assignment.status === 'Active'
+        && (!assignment.effective_from || assignment.effective_from <= today)
+        && (!assignment.effective_to || assignment.effective_to >= today)
+      )
+      .map(assignment => designations.find(designation => idsMatch(designation.id, assignment.designation_id)))
+      .filter(designation => designation?.status === 'Active')
+      .map(designation => designation.designation_name);
+    return Array.from(new Set(names)).join(', ') || 'Not assigned';
+  };
   const actorDepartmentIds = getAssignedDepartmentIdsForUser(user)
     .map((departmentId: any) => departmentId?.toString?.() || '')
     .filter(Boolean);
@@ -9472,8 +9588,9 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
   const fields = [
     { key: 'full_name', label: 'Full Name' },
     { key: 'employee_id', label: 'Employee ID' },
-    { key: 'role', label: 'Role', type: 'select', options: manageableRoleOptions, disabled: !!fixedRole },
+    { key: 'role', label: 'Application Access Role', type: 'select', options: applicationAccessRoleOptions, disabled: !!fixedRole },
     { key: 'email', label: 'Email Address' },
+    { key: 'university_designations', label: 'University Designation', tableOnly: true, render: (item: any) => getActiveUniversityDesignations(item.id) },
     {
       key: 'assigned_school_ids',
       label: 'School',
@@ -9639,7 +9756,7 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
       const payload = {
         full_name: row['Full Name'],
         employee_id: row['Employee ID']?.toString(),
-        role: canonicalizeRoleLabel(row['Role']),
+        role: canonicalizeRoleLabel(getImportValue(row, ['Application Access Role', 'Role'])),
         email: row['Email Address'],
         school: primarySchoolName || assignedSchoolNames,
         assigned_schools: assignedSchoolNames,
@@ -9703,17 +9820,107 @@ function RoleCatalogManagement() {
     { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Inactive'] },
   ];
 
+  const handleImport = async (rows: any[]): Promise<ImportAuditResult> => {
+    const allowedCategories = new Set(['Leadership', 'Academic', 'Administration', 'Operations', 'Student Services', 'Technology', 'Other']);
+    const allowedStatuses = new Set(['Active', 'Inactive']);
+    const entries: BulkImportEntry[] = [];
+    const auditRows: ImportAuditRow[] = [];
+
+    rows.forEach((row) => {
+      const rowNumber = row.__rowNumber ?? '?';
+      const roleName = getImportValue(row, ['Role Name', 'ROLE NAME'])?.toString().trim() || '';
+      const category = getImportValue(row, ['Category', 'CATEGORY'])?.toString().trim() || '';
+      const description = getImportValue(row, ['Description', 'DESCRIPTION'])?.toString().trim() || '';
+      const status = getImportValue(row, ['Status', 'STATUS'])?.toString().trim() || 'Active';
+
+      if (!roleName) {
+        auditRows.push({ Sheet: row.__sheetName || 'Template', 'Row Number': rowNumber, 'Role Name': '', Status: 'Failed', Action: 'Validation', Reason: 'Role Name is required.' });
+        return;
+      }
+      if (!allowedCategories.has(category)) {
+        auditRows.push({ Sheet: row.__sheetName || 'Template', 'Row Number': rowNumber, 'Role Name': roleName, Status: 'Failed', Action: 'Validation', Reason: `Category must be one of: ${Array.from(allowedCategories).join(', ')}.` });
+        return;
+      }
+      if (!allowedStatuses.has(status)) {
+        auditRows.push({ Sheet: row.__sheetName || 'Template', 'Row Number': rowNumber, 'Role Name': roleName, Status: 'Failed', Action: 'Validation', Reason: 'Status must be Active or Inactive.' });
+        return;
+      }
+
+      entries.push({
+        payload: { role_name: roleName, category, description, status },
+        uniqueFieldGroups: [['role_name']],
+      });
+      auditRows.push({ Sheet: row.__sheetName || 'Template', 'Row Number': rowNumber, 'Role Name': roleName, Status: 'Pending', Action: 'Import', Reason: '' });
+    });
+
+    if (entries.length === 0) {
+      return {
+        message: 'No valid application-role rows were found. Download the template and correct the failed rows.',
+        summary: { totalRowsRead: rows.length, created: 0, updated: 0, skipped: 0, failed: auditRows.length },
+        auditTitle: 'Application Role Import Audit',
+        auditHeaders: ['Sheet', 'Row Number', 'Role Name', 'Status', 'Action', 'Reason'],
+        auditRows,
+      };
+    }
+
+    const results = await upsertImportRecordsBulk('/api/custom_roles', entries);
+    let created = 0;
+    let updated = 0;
+    let failed = 0;
+    let resultIndex = 0;
+    auditRows.forEach((auditRow) => {
+      if (auditRow.Status !== 'Pending') return;
+      const result = results[resultIndex++];
+      if (!result?.ok) {
+        auditRow.Status = 'Failed';
+        auditRow.Action = 'Import failed';
+        auditRow.Reason = result?.error || 'Unable to save this role.';
+        failed += 1;
+      } else if (result.action === 'updated') {
+        auditRow.Status = 'Updated';
+        auditRow.Action = 'Updated existing role';
+        updated += 1;
+      } else {
+        auditRow.Status = 'Created';
+        auditRow.Action = 'Created new role';
+        created += 1;
+      }
+    });
+
+    return {
+      message: `Application Role import complete: ${created} created, ${updated} updated, ${failed} failed.`,
+      summary: { totalRowsRead: rows.length, created, updated, skipped: 0, failed: failed + auditRows.filter(row => row.Status === 'Failed' && row.Action === 'Validation').length },
+      auditTitle: 'Application Role Import Audit',
+      auditHeaders: ['Sheet', 'Row Number', 'Role Name', 'Status', 'Action', 'Reason'],
+      auditRows,
+    };
+  };
+
   return (
     <div className="space-y-5">
       <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950">
-        Create future university designations here instead of typing roles freely in user records. Built-in roles remain protected. A custom role name is permanent after creation; use Active or Inactive to preserve history for existing users.
+        Manage application-access roles here, not university designations. Use the Designation Catalog for titles such as Chancellor, Vice Chancellor, Dean, or HOD. Importing updates a matching role name; use Inactive instead of deleting a role that is already assigned to users.
       </div>
       <GenericCRUD
-        type="Custom Role"
+        type="Application Role"
         fields={fields}
         apiPath="/api/custom_roles"
+        onImport={handleImport}
+        templateConfig={{
+          headers: ['Role Name', 'Category', 'Description', 'Status'],
+          exampleRows: [
+            { 'Role Name': 'Infrastructure Manager', Category: 'Operations', Description: 'Manages campus, building, room, equipment, and maintenance records within assigned scope.', Status: 'Active' },
+            { 'Role Name': 'Report Analyst', Category: 'Operations', Description: 'Views and exports authorised reports for the assigned scope.', Status: 'Active' },
+          ],
+          instructions: [
+            'Role Name is the unique import key. Re-importing the same role name updates its category, description, and status.',
+            'Allowed Category values: Leadership, Academic, Administration, Operations, Student Services, Technology, Other.',
+            'Allowed Status values: Active or Inactive.',
+            'This catalog defines application access profiles only. Create university positions in the Designation Catalog.',
+          ],
+        }}
         initialFormData={{ category: 'Other', status: 'Active' }}
-        allowReset={false}
+        allowReset
       />
     </div>
   );
@@ -9767,20 +9974,86 @@ function CatalogMasterImport({ kind, onImported }: { kind: 'room' | 'designation
     }
   };
 
-  const masterName = kind === 'room' ? 'D03 Room Classification Master' : 'D04 Personnel Designation Master';
+  const masterName = kind === 'room' ? 'Room Classification Master' : 'Personnel Designation Master';
+  const importLabel = kind === 'room' ? 'Import Room Classification Master' : 'Import Personnel Designation Master';
   return (
     <div className="rounded-2xl border border-indigo-200 bg-indigo-50 px-5 py-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h3 className="font-semibold text-indigo-950">Import approved master catalog</h3>
+          <h3 className="font-semibold text-indigo-950">{importLabel}</h3>
           <p className="mt-1 text-sm text-indigo-900">Select the approved {masterName} workbook. This activates catalog values and mappings only; it does not create users, grant permissions, or assign rooms.</p>
         </div>
         <input ref={inputRef} type="file" accept=".xlsx" className="hidden" onChange={handleFile} />
         <button type="button" disabled={isImporting} onClick={() => inputRef.current?.click()} className="inline-flex items-center justify-center rounded-xl bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-60">
-          {isImporting ? 'Importing…' : `Import ${kind === 'room' ? 'D03' : 'D04'} Master`}
+          {isImporting ? 'Importing…' : importLabel}
         </button>
       </div>
       {message && <p className={`mt-3 text-sm ${message.type === 'success' ? 'text-emerald-800' : 'text-red-700'}`}>{message.text}</p>}
+    </div>
+  );
+}
+
+function OfficialResponsibilitiesManagement() {
+  const location = useLocation();
+  const [section, setSection] = useState<'leadership' | 'department'>('leadership');
+  const [users, setUsers] = useState<any[]>([]);
+  const [designations, setDesignations] = useState<any[]>([]);
+  const [schools, setSchools] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<any[]>([]);
+
+  const refreshLookups = async () => {
+    invalidateSharedLookupCache(['/api/users', '/api/personnel_designations', '/api/schools', '/api/departments']);
+    const [userData, designationData, schoolData, departmentData] = await fetchSharedLookupJsons(['/api/users', '/api/personnel_designations', '/api/schools', '/api/departments']);
+    setUsers(Array.isArray(userData) ? userData : []);
+    setDesignations(Array.isArray(designationData) ? designationData : []);
+    setSchools(Array.isArray(schoolData) ? schoolData : []);
+    setDepartments(Array.isArray(departmentData) ? departmentData : []);
+  };
+  useEffect(() => { refreshLookups(); }, []);
+  useEffect(() => {
+    const requestedSection = new URLSearchParams(location.search).get('section');
+    if (requestedSection === 'leadership' || requestedSection === 'department') {
+      setSection(requestedSection);
+    }
+  }, [location.search]);
+  const assignmentKind = section === 'leadership' ? 'Leadership' : 'Department';
+  const title = section === 'leadership' ? 'Leadership Assignment' : 'Department Responsibility';
+  const assignableDesignations = designations.filter(item => {
+    const normalized = item.designation_name?.toString().trim().toLowerCase().replace(/\./g, '');
+    return normalized !== 'hod' && normalized !== 'head of department';
+  });
+  const fields = [
+    { key: 'user_id', label: 'Official / User', type: 'select', options: users.map(item => ({ value: item.id, label: `${item.name || item.username || item.email} (${item.role || 'No app role'})` })) },
+    { key: 'designation_id', label: 'Designation', type: 'select', options: assignableDesignations.filter(item => item.status === 'Active').map(item => ({ value: item.id, label: item.designation_name })) },
+    { key: 'responsibility_title', label: 'Responsibility Title', required: false, placeholder: section === 'leadership' ? 'Example: Dean, School of Engineering' : 'Example: Lab In-charge' },
+    { key: 'scope_type', label: 'Responsibility Scope', type: 'select', options: section === 'leadership' ? ['University', 'School', 'Directorate', 'Centre', 'Unit'] : ['Department', 'Lab', 'Centre', 'Unit'] },
+    { key: 'scope_name', label: 'Unit / Scope Name', required: false, placeholder: 'Example: School of Engineering' },
+    { key: 'school_id', label: 'School', type: 'select', required: false, options: [{ value: '', label: 'Not applicable' }, ...schools.map(item => ({ value: item.id, label: item.name }))] },
+    { key: 'department_id', label: 'Department', type: 'select', required: false, options: [{ value: '', label: 'Not applicable' }, ...departments.map(item => ({ value: item.id, label: item.name }))] },
+    { key: 'effective_from', label: 'Effective From', type: 'date', required: false },
+    { key: 'effective_to', label: 'Effective To', type: 'date', required: false },
+    { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Acting', 'Relieved', 'Ended'] },
+    { key: 'remarks', label: 'Remarks', type: 'textarea', required: false, fullWidth: true },
+  ];
+  const optionalId = (value: any) => value === '' || value == null ? null : Number(value);
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-950">
+        {section === 'leadership'
+          ? 'Assign university, school, directorate, centre, or unit leadership. This records responsibility only and does not grant application permissions.'
+          : 'Assign department and operational responsibilities such as lab in-charge, coordinator, warden, manager, or unit officer. HOD assignments remain in the specialised HOD workflow.'}
+      </div>
+      <GenericCRUD
+        type={title}
+        fields={fields}
+        apiPath="/api/official_responsibility_assignments"
+        initialFormData={{ assignment_kind: assignmentKind, scope_type: section === 'leadership' ? 'University' : 'Department', status: 'Active' }}
+        dataFilter={(item: any) => item.assignment_kind === assignmentKind}
+        prepareFormData={(item: any) => ({ ...item, user_id: item.user_id?.toString() || '', designation_id: item.designation_id?.toString() || '', school_id: item.school_id?.toString() || '', department_id: item.department_id?.toString() || '' })}
+        prepareSubmitData={(data: any) => ({ ...data, assignment_kind: assignmentKind, user_id: Number(data.user_id), designation_id: Number(data.designation_id), school_id: optionalId(data.school_id), department_id: optionalId(data.department_id) })}
+        onDataChanged={refreshLookups}
+      />
     </div>
   );
 }
@@ -11938,7 +12211,16 @@ function RoomManagement() {
 
         const blockSummarySectionRows = new Map<string, number>();
         if (reportHasBlockSummary) {
-        const addInlineBlockVisualSummary = (group: { label: string; rooms: any[] }, startRow: number, detailSheetName: string) => {
+        // Create this worksheet before any block helper captures it. This keeps
+        // the visual export safe for buildings that contain multiple blocks.
+        const blockSummarySheet = workbook.addWorksheet('Block Summary');
+        const addInlineBlockVisualSummary = (
+          group: { label: string; rooms: any[] },
+          startRow: number,
+          detailSheetName: string,
+          summarySheet: any,
+        ) => {
+          const blockSummarySheet = summarySheet;
           const scopedRooms = group.rooms.filter(isIncludedInPhysicalRoomCount);
           blockSummarySheet.mergeCells(startRow, 1, startRow, 12);
           const titleCell = blockSummarySheet.getCell(startRow, 1);
@@ -12010,7 +12292,6 @@ function RoomManagement() {
           return Math.max(categoryEnd, nonBookableEnd) + 3;
         };
 
-        const blockSummarySheet = workbook.addWorksheet('Block Summary');
         blockSummarySheet.mergeCells('A1:L1');
         blockSummarySheet.getCell('A1').value = `${selectedBuilding.name} — Block Inventory Summary`;
         blockSummarySheet.getCell('A1').font = { bold: true, size: 18, color: { argb: 'FFFFFFFF' } };
@@ -12090,7 +12371,7 @@ function RoomManagement() {
         blockInventoryGroups.forEach(group => {
           const detailSheetName = getUniqueWorkbookSheetName(workbook, `Block - ${group.label}`);
           blockSummarySectionRows.set(group.label, nextBlockSectionRow);
-          nextBlockSectionRow = addInlineBlockVisualSummary(group, nextBlockSectionRow, detailSheetName);
+          nextBlockSectionRow = addInlineBlockVisualSummary(group, nextBlockSectionRow, detailSheetName, blockSummarySheet);
         });
         }
         const floorSummarySheet = workbook.addWorksheet('Floor Summary');
@@ -14706,6 +14987,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
   const [buildings, setBuildings] = useState<any[]>([]);
   const [hodRoomAllocations, setHodRoomAllocations] = useState<any[]>([]);
   const [departmentAllocations, setDepartmentAllocations] = useState<any[]>([]);
+  const [academicCalendars, setAcademicCalendars] = useState<any[]>([]);
   const [lookupFilters, setLookupFilters] = useState({ school_id: '', department_id: '', semester: '', hod_user_id: '' });
   const [lookupResults, setLookupResults] = useState<any[]>([]);
   const [lookupPage, setLookupPage] = useState(1);
@@ -14752,6 +15034,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
       userData,
       hodAllocationData,
       departmentAllocationData,
+      calendarData,
     ] = await Promise.all([
       fetchSharedLookupJson('/api/schools'),
       fetchSharedLookupJson('/api/departments'),
@@ -14766,6 +15049,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
       isScopedHodUser
         ? apiJson('/api/department_allocations?paginate=1&page=1&pageSize=1000')
         : fetchSharedLookupJson('/api/department_allocations'),
+      fetchSharedLookupJson('/api/academic_calendars'),
     ]);
 
     setSchools(Array.isArray(schoolData) ? schoolData : []);
@@ -14789,6 +15073,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
           ? departmentAllocationData
           : []
     );
+    setAcademicCalendars(Array.isArray(calendarData) ? calendarData : []);
   };
 
   const refreshLookupResults = async () => {
@@ -14866,9 +15151,11 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
       ? new Set(
           hodRoomAllocations
             .filter((allocation: any) =>
+              (allocation?.status || 'Active') !== 'Released' &&
               (!isScopedHodUser || idsMatch(allocation?.hod_user_id, user?.id)) &&
               (!formData.school_id || idsMatch(allocation?.school_id, formData.school_id)) &&
-              (!formData.semester || normalizeSemesterValue(allocation?.semester, '') === normalizeSemesterValue(formData.semester, ''))
+              (!formData.semester || normalizeSemesterValue(allocation?.semester, '') === normalizeSemesterValue(formData.semester, '')) &&
+              (!formData.academic_calendar_id || idsMatch(allocation?.academic_calendar_id, formData.academic_calendar_id))
             )
             .map((allocation: any) => allocation?.room_id?.toString?.())
             .filter(Boolean)
@@ -15309,7 +15596,43 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
     return { school, department, hodUser, room, floor, block, building };
   };
 
+  const getAcademicCalendarLabel = (calendar: any) => [
+    calendar?.calendar_id || calendar?.title || 'Academic Calendar',
+    calendar?.semester,
+    calendar?.start_date && calendar?.end_date ? `${formatDisplayDate(calendar.start_date)} to ${formatDisplayDate(calendar.end_date)}` : '',
+  ].filter(Boolean).join(' - ');
+
+  const getAcademicCalendarOptions = (formData: any) => academicCalendars
+    .filter((calendar: any) =>
+      (calendar?.status || 'Active') !== 'Completed' || idsMatch(calendar?.id, formData?.academic_calendar_id)
+    )
+    .filter((calendar: any) => !formData?.school_id || idsMatch(calendar?.school_id, formData.school_id))
+    .filter((calendar: any) => !isDepartmentMappingMode || !formData?.department_id || idsMatch(calendar?.department_id, formData.department_id))
+    .sort((left: any, right: any) => (right?.start_date || '').localeCompare(left?.start_date || ''))
+    .map((calendar: any) => ({ value: calendar.id, label: getAcademicCalendarLabel(calendar) }));
+
   const baseFields = [
+    {
+      key: 'academic_calendar_id',
+      label: 'Academic Calendar',
+      type: 'select',
+      options: getAcademicCalendarOptions,
+      onChange: (nextData: any, calendarId: string) => {
+        const calendar = academicCalendars.find((item: any) => idsMatch(item.id, calendarId));
+        if (!calendar) return { ...nextData, academic_calendar_id: calendarId };
+        return {
+          ...nextData,
+          academic_calendar_id: calendarId,
+          school_id: calendar.school_id?.toString?.() || '',
+          ...(isDepartmentMappingMode ? { department_id: calendar.department_id?.toString?.() || '' } : {}),
+          semester: normalizeSemester(calendar.semester),
+          building_id: '',
+          block_id: '',
+          floor_id: '',
+          room_id: '',
+        };
+      },
+    },
     {
       key: 'school_id',
       label: 'School',
@@ -15378,6 +15701,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
   const fields = isDepartmentMappingMode
     ? [
         baseFields[0],
+        baseFields[1],
         {
           key: 'department_id',
           label: 'Department',
@@ -15386,7 +15710,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
             .filter(d => !formData.school_id || idsMatch(d.school_id, formData.school_id))
             .map(d => ({ value: d.id, label: d.name })),
         },
-        ...baseFields.slice(1),
+        ...baseFields.slice(2),
         {
           key: 'room_type',
           label: 'Room Type',
@@ -15425,9 +15749,13 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
           tableOnly: true,
           render: (item: any) => item?.capacity || 'Unknown',
         },
+        { key: 'status', label: 'Lifecycle Status', tableOnly: true, render: (item: any) => item?.status || 'Legacy active' },
+        { key: 'start_date', label: 'Start Date', tableOnly: true, render: (item: any) => formatDisplayDate(item?.start_date) || '-' },
+        { key: 'end_date', label: 'End Date', tableOnly: true, render: (item: any) => formatDisplayDate(item?.end_date) || '-' },
       ]
     : [
         baseFields[0],
+        baseFields[1],
         {
           key: 'hod_user_id',
           label: 'HOD',
@@ -15445,7 +15773,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
             return getHodDisplayLabel(hodUser);
           },
         },
-        ...baseFields.slice(1),
+        ...baseFields.slice(2),
         {
           key: 'room_type',
           label: 'Room Type',
@@ -15477,6 +15805,9 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
           tableOnly: true,
           render: (item: any) => getRoomCapacity(item),
         },
+        { key: 'status', label: 'Lifecycle Status', tableOnly: true, render: (item: any) => item?.status || 'Legacy active' },
+        { key: 'start_date', label: 'Start Date', tableOnly: true, render: (item: any) => formatDisplayDate(item?.start_date) || '-' },
+        { key: 'end_date', label: 'End Date', tableOnly: true, render: (item: any) => formatDisplayDate(item?.end_date) || '-' },
         { key: 'notes', label: 'Notes', type: 'textarea' },
       ];
 
@@ -16562,6 +16893,8 @@ function DepartmentAllocationManagement() {
 
 function SpaceAssignmentManagement() {
   const [users, setUsers] = useState<any[]>([]);
+  const [officialResponsibilities, setOfficialResponsibilities] = useState<any[]>([]);
+  const [designations, setDesignations] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [buildings, setBuildings] = useState<any[]>([]);
   const [blocks, setBlocks] = useState<any[]>([]);
@@ -16569,8 +16902,10 @@ function SpaceAssignmentManagement() {
   const [rooms, setRooms] = useState<any[]>([]);
 
   const refreshLookups = async () => {
-    const [userData, departmentData, buildingData, blockData, floorData, roomData] = await fetchSharedLookupJsons([
+    const [userData, responsibilityData, designationData, departmentData, buildingData, blockData, floorData, roomData] = await fetchSharedLookupJsons([
       '/api/users',
+      '/api/official_responsibility_assignments',
+      '/api/personnel_designations',
       '/api/departments',
       '/api/buildings',
       '/api/blocks',
@@ -16578,6 +16913,8 @@ function SpaceAssignmentManagement() {
       '/api/rooms',
     ]);
     setUsers(Array.isArray(userData) ? userData : []);
+    setOfficialResponsibilities(Array.isArray(responsibilityData) ? responsibilityData : []);
+    setDesignations(Array.isArray(designationData) ? designationData : []);
     setDepartments(Array.isArray(departmentData) ? departmentData : []);
     setBuildings(Array.isArray(buildingData) ? buildingData : []);
     setBlocks(Array.isArray(blockData) ? blockData : []);
@@ -16589,12 +16926,46 @@ function SpaceAssignmentManagement() {
     void refreshLookups();
   }, []);
 
+  const getActiveDesignationNames = (userId: any) => {
+    const today = new Date().toISOString().slice(0, 10);
+    return Array.from(new Set(
+      officialResponsibilities
+        .filter(assignment =>
+          idsMatch(assignment.user_id, userId) &&
+          assignment.status === 'Active' &&
+          (!assignment.effective_from || assignment.effective_from <= today) &&
+          (!assignment.effective_to || assignment.effective_to >= today)
+        )
+        .map(assignment => designations.find(designation => idsMatch(designation.id, assignment.designation_id)))
+        .filter(designation => designation?.status === 'Active')
+        .map(designation => designation.designation_name)
+    ));
+  };
+
+  const getOfficialLabel = (official: any) => {
+    const name = official?.full_name || official?.email || 'Unnamed official';
+    const email = official?.email && official.email !== name ? ` - ${official.email}` : '';
+    const activeDesignations = getActiveDesignationNames(official?.id);
+    const isHod = normalizeLookupValue(official?.role) === 'hod' || ['hod', 'head of department'].includes(normalizeLookupValue(official?.designation));
+    const designationLabel = activeDesignations.length > 0 ? activeDesignations.join(', ') : isHod ? 'HOD' : 'No active designation';
+    return `${name}${email} (${designationLabel})`;
+  };
+
+  const getOfficialDesignationSummary = (userId: any) => {
+    const official = users.find(user => idsMatch(user.id, userId));
+    if (!official) return '';
+    const activeDesignations = getActiveDesignationNames(userId);
+    if (activeDesignations.length > 0) return activeDesignations.join(', ');
+    const isHod = normalizeLookupValue(official.role) === 'hod' || ['hod', 'head of department'].includes(normalizeLookupValue(official.designation));
+    return isHod ? 'HOD (managed through HOD Management)' : 'No active leadership or department responsibility';
+  };
+
   const getAssigneeLabel = (item: any) => {
     if (item?.assignee_type === 'Department') {
       return departments.find(department => idsMatch(department.id, item.department_id))?.name || 'Department not found';
     }
     const official = users.find(user => idsMatch(user.id, item?.official_user_id));
-    return official ? `${official.full_name}${official.designation ? ` — ${official.designation}` : official.role ? ` — ${official.role}` : ''}` : 'Official not found';
+    return official ? getOfficialLabel(official) : 'Official not found';
   };
 
   const getLocationLabel = (item: any) => {
@@ -16615,7 +16986,16 @@ function SpaceAssignmentManagement() {
       key: 'official_user_id',
       label: 'Official',
       type: 'select',
-      options: users.slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '')).map(user => ({ value: user.id, label: `${user.full_name}${user.designation ? ` — ${user.designation}` : user.role ? ` — ${user.role}` : ''}` })),
+      options: users.slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '')).map(user => ({ value: user.id, label: getOfficialLabel(user) })),
+      show: (formData: any) => formData.assignee_type === 'Official',
+      onChange: (next: any, value: any) => ({ ...next, official_user_id: value, official_designation_summary: getOfficialDesignationSummary(value) }),
+    },
+    {
+      key: 'official_designation_summary',
+      label: 'Active Designation',
+      readOnly: true,
+      required: false,
+      placeholder: 'Select an official to verify the active designation',
       show: (formData: any) => formData.assignee_type === 'Official',
     },
     {
@@ -16670,17 +17050,20 @@ function SpaceAssignmentManagement() {
     { key: 'notes', label: 'Notes', type: 'textarea', required: false, fullWidth: true, rows: 3 },
   ];
 
-  const prepareSubmitData = (data: any) => ({
-    ...data,
-    official_user_id: data.assignee_type === 'Official' ? data.official_user_id || null : null,
-    department_id: data.assignee_type === 'Department' ? data.department_id || null : null,
-    assignment_role: data.assignment_role || (data.assignee_type === 'Official' ? 'Primary Office' : 'Department Space'),
-    use_mode: data.use_mode || 'Administrative',
-    status: data.status || 'Active',
-    start_date: data.start_date || null,
-    end_date: data.end_date || null,
-    notes: data.notes?.toString().trim() || null,
-  });
+  const prepareSubmitData = (data: any) => {
+    const { official_designation_summary, ...payload } = data;
+    return {
+      ...payload,
+      official_user_id: data.assignee_type === 'Official' ? data.official_user_id || null : null,
+      department_id: data.assignee_type === 'Department' ? data.department_id || null : null,
+      assignment_role: data.assignment_role || (data.assignee_type === 'Official' ? 'Primary Office' : 'Department Space'),
+      use_mode: data.use_mode || 'Administrative',
+      status: data.status || 'Active',
+      start_date: data.start_date || null,
+      end_date: data.end_date || null,
+      notes: data.notes?.toString().trim() || null,
+    };
+  };
 
   return (
     <div className="space-y-5">
@@ -16691,6 +17074,7 @@ function SpaceAssignmentManagement() {
         type="Space Assignment"
         fields={fields}
         apiPath="/api/space_assignments"
+        prepareFormData={(item: any) => ({ ...item, official_designation_summary: getOfficialDesignationSummary(item.official_user_id) })}
         prepareSubmitData={prepareSubmitData}
         onDataChanged={refreshLookups}
         initialFormData={{ assignee_type: 'Official', scope_type: 'Room', use_mode: 'Administrative', status: 'Active' }}
@@ -19670,7 +20054,7 @@ function BookingManagement() {
                           <button onClick={() => updateBookingStatus(booking, 'Clarification Required')} className="px-2 py-1 bg-cyan-100 text-cyan-800 rounded text-xs font-bold">Need Clarification</button>
                         </div>
                       )}
-                      {canRecommendBookings && displayStatus === 'Pending' && (
+                      {canRecommendBookings && !isBookingRequester(booking) && displayStatus === 'Pending' && (
                         <button onClick={() => updateBookingStatus(booking, 'HOD Recommended')} className="px-2 py-1 bg-indigo-50 text-indigo-700 rounded text-xs font-bold">Recommend</button>
                       )}
                       {canDirectDecideBookings && ['Pending', 'HOD Recommended'].includes(displayStatus) && (
@@ -20443,7 +20827,9 @@ function LiveRoomAvailability() {
   const { user, selectedHodDepartmentId, setSelectedHodDepartmentId } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const isVacantRoomsView = location.pathname === '/vacant-rooms';
   const initialLoadRef = useRef(false);
+  const loadedAvailabilityPathRef = useRef<string | null>(null);
   const [campuses, setCampuses] = useState<any[]>([]);
   const [buildings, setBuildings] = useState<any[]>([]);
   const [blocks, setBlocks] = useState<any[]>([]);
@@ -20684,6 +21070,7 @@ function LiveRoomAvailability() {
       if (activeFilters.roomType) params.set('roomType', activeFilters.roomType);
       if (activeFilters.minCapacity) params.set('minCapacity', activeFilters.minCapacity);
       if (activeFilters.equipment) params.set('equipment', activeFilters.equipment);
+      if (isVacantRoomsView) params.set('availableOnly', '1');
       const data = await apiJson(`/api/live-availability?${params.toString()}`);
       setResults({
         summary: data.summary || results.summary,
@@ -20700,14 +21087,17 @@ function LiveRoomAvailability() {
   };
 
   useEffect(() => {
-    if (loadingLookups || initialLoadRef.current) return;
+    if (loadingLookups) return;
+    const availabilityPath = isVacantRoomsView ? '/vacant-rooms' : '/live-availability';
+    if (initialLoadRef.current && loadedAvailabilityPathRef.current === availabilityPath) return;
     initialLoadRef.current = true;
+    loadedAvailabilityPathRef.current = availabilityPath;
     void fetchAvailability();
-  }, [loadingLookups]);
+  }, [loadingLookups, isVacantRoomsView]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    const requestedStatus = params.get('status') || 'All';
+    const requestedStatus = isVacantRoomsView ? 'Available' : (params.get('status') || 'All');
     setStatusDrilldownFilter(
       DIGITAL_TWIN_STATUS_ORDER.includes(requestedStatus as typeof DIGITAL_TWIN_STATUS_ORDER[number])
         ? requestedStatus
@@ -20717,11 +21107,12 @@ function LiveRoomAvailability() {
       roomId: params.get('roomId') || '',
       roomLabel: params.get('room') || '',
     });
-  }, [location.search]);
+  }, [isVacantRoomsView, location.search]);
 
   const filteredLiveAvailabilityRooms = useMemo(() => (
     results.rooms.filter((room: any) => {
       if (statusDrilldownFilter === 'All') return true;
+      if (statusDrilldownFilter === 'Available') return room?.availableForBooking === true;
       return getDigitalTwinStatusLabel(room?.status, room?.status !== 'Not Bookable') === statusDrilldownFilter;
     })
   ), [results.rooms, statusDrilldownFilter]);
@@ -20775,6 +21166,7 @@ function LiveRoomAvailability() {
 
   const statusTheme = (status: string) => {
     if (status === 'Best Suitable') return { card: 'border-violet-200 bg-violet-50/70', badge: 'bg-violet-100 text-violet-700 border-violet-200' };
+    if (status === 'Capacity Mismatch') return { card: 'border-amber-200 bg-amber-50/70', badge: 'bg-amber-100 text-amber-800 border-amber-200' };
     const statusLabel = getDigitalTwinStatusLabel(status, status !== 'Not Bookable');
     if (statusLabel in DIGITAL_TWIN_STATUS_STYLES) {
       const theme = DIGITAL_TWIN_STATUS_STYLES[statusLabel as keyof typeof DIGITAL_TWIN_STATUS_STYLES];
@@ -20927,7 +21319,7 @@ function LiveRoomAvailability() {
     params.delete('room');
     const nextSearch = params.toString();
     navigate({
-      pathname: '/live-availability',
+      pathname: isVacantRoomsView ? '/vacant-rooms' : '/live-availability',
       search: nextSearch ? `?${nextSearch}` : '',
     });
   };
@@ -20956,8 +21348,12 @@ function LiveRoomAvailability() {
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
           <div>
-            <h2 className="text-2xl font-bold text-slate-800">Live Room Availability</h2>
-            <p className="text-sm text-slate-500 mt-1">Monitor live room status across the campus, then book only after you confirm the room context.</p>
+            <h2 className="text-2xl font-bold text-slate-800">{isVacantRoomsView ? 'Vacant Rooms' : 'Live Room Availability'}</h2>
+            <p className="text-sm text-slate-500 mt-1">
+              {isVacantRoomsView
+                ? 'View only rooms that are physically free in the selected date and time window.'
+                : 'Monitor live room status across the campus, then book only after you confirm the room context.'}
+            </p>
           </div>
           <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
             <button onClick={() => setViewMode('cards')} className={cn('px-4 py-2 rounded-lg text-sm font-bold transition-all', viewMode === 'cards' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500')}>
@@ -20971,7 +21367,7 @@ function LiveRoomAvailability() {
           </div>
         </div>
 
-        {!isExecutiveMonitoringRole && (
+        {!isExecutiveMonitoringRole && !isVacantRoomsView && (
           <div className="mb-6 rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-800">
             <span className="font-bold">Status-first workspace.</span> This page is meant for monitoring all room states, status reasons, and building-wise availability.
             <span className="ml-1">
@@ -20993,7 +21389,7 @@ function LiveRoomAvailability() {
           </span>
         </div>
 
-        {statusDrilldownFilter !== 'All' && (
+        {!isVacantRoomsView && statusDrilldownFilter !== 'All' && (
           <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800 md:flex-row md:items-center md:justify-between">
             <div>
               <span className="font-bold">Status drill-down active.</span> Showing only rooms with status <span className="font-bold">{statusDrilldownFilter}</span>.
@@ -21003,7 +21399,7 @@ function LiveRoomAvailability() {
               onClick={clearLiveAvailabilityStatusDrilldown}
               className="inline-flex items-center justify-center rounded-xl border border-sky-200 bg-white px-4 py-2 text-xs font-bold text-sky-700 hover:bg-sky-100"
             >
-              Clear Status Filter
+              {isVacantRoomsView ? 'View All Room Statuses' : 'Clear Status Filter'}
             </button>
           </div>
         )}
@@ -21112,7 +21508,7 @@ function LiveRoomAvailability() {
             className="px-5 py-3 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800 disabled:opacity-50 flex items-center gap-2"
           >
             <Search size={18} />
-            {loadingResults ? 'Checking Availability...' : 'Check Live Availability'}
+            {loadingResults ? 'Checking Availability...' : isVacantRoomsView ? 'Check Vacant Rooms' : 'Check Live Availability'}
           </button>
           <button
             onClick={() => {
@@ -21137,6 +21533,13 @@ function LiveRoomAvailability() {
         </div>
       </div>
 
+      {Number(results.summary.hierarchyExcludedRooms || 0) > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <span className="font-bold">Hierarchy review needed.</span> {results.summary.hierarchyExcludedRooms} room{results.summary.hierarchyExcludedRooms === 1 ? '' : 's'} are not included because a campus, building, block, or floor link is missing.{' '}
+          <Link to="/rooms" className="font-bold underline">Review these rooms in Room Management</Link>.
+        </div>
+      )}
+
       {notice && (
         <div className={cn('px-4 py-3 rounded-xl border text-sm font-medium', notice.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-rose-200 bg-rose-50 text-rose-700')}>
           {notice.text}
@@ -21149,38 +21552,56 @@ function LiveRoomAvailability() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        {visibleLiveAvailabilitySummaryCards.map(card => (
-          <div key={card.label} className={cn('rounded-2xl border border-slate-200 p-5 shadow-sm', card.bg)}>
-            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-slate-500">{card.label}</p>
-            <p className={cn('text-3xl font-extrabold mt-3', card.color)}>{card.value || 0}</p>
-            <p className="mt-2 text-xs font-medium text-slate-500">{card.helper}</p>
+      {isVacantRoomsView ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 shadow-sm">
+            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-emerald-700">Vacant & Bookable</p>
+            <p className="mt-3 text-3xl font-extrabold text-emerald-700">{roomDrilldownMatchedRooms.length}</p>
+            <p className="mt-2 text-xs font-medium text-emerald-800">Free and eligible to book in the selected date and time window.</p>
           </div>
-        ))}
-      </div>
-
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500 mr-2">Status Legend</span>
-          {[
-            { label: 'Available', classes: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
-            { label: 'Occupied', classes: 'bg-rose-100 text-rose-700 border-rose-200' },
-            { label: 'Event Booked', classes: 'bg-sky-100 text-sky-700 border-sky-200' },
-            { label: 'Maintenance', classes: 'bg-amber-100 text-amber-700 border-amber-200' },
-            { label: 'Not Bookable', classes: 'bg-slate-200 text-slate-700 border-slate-300' },
-          ].map(item => (
-            <span key={item.label} className={cn('px-3 py-1 rounded-full text-[11px] font-bold border', item.classes)}>
-              {item.label}
-            </span>
-          ))}
+          <div className="rounded-2xl border border-violet-200 bg-violet-50 p-5 shadow-sm">
+            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-violet-700">Best-Fit Options</p>
+            <p className="mt-3 text-3xl font-extrabold text-violet-700">{visibleRecommendedRooms.length}</p>
+            <p className="mt-2 text-xs font-medium text-violet-800">Recommended from the currently vacant and bookable rooms.</p>
+          </div>
         </div>
-      </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            {visibleLiveAvailabilitySummaryCards.map(card => (
+              <div key={card.label} className={cn('rounded-2xl border border-slate-200 p-5 shadow-sm', card.bg)}>
+                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-slate-500">{card.label}</p>
+                <p className={cn('text-3xl font-extrabold mt-3', card.color)}>{card.value || 0}</p>
+                <p className="mt-2 text-xs font-medium text-slate-500">{card.helper}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500 mr-2">Status Legend</span>
+              {[
+                { label: 'Available', classes: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+                { label: 'Occupied', classes: 'bg-rose-100 text-rose-700 border-rose-200' },
+                { label: 'Event Booked', classes: 'bg-sky-100 text-sky-700 border-sky-200' },
+                { label: 'Maintenance', classes: 'bg-amber-100 text-amber-700 border-amber-200' },
+                { label: 'Capacity mismatch', classes: 'bg-amber-100 text-amber-800 border-amber-200' },
+                { label: 'Not Bookable', classes: 'bg-slate-200 text-slate-700 border-slate-300' },
+              ].map(item => (
+                <span key={item.label} className={cn('px-3 py-1 rounded-full text-[11px] font-bold border', item.classes)}>
+                  {item.label}
+                </span>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
 
       {!isExecutiveMonitoringRole && (
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
         <div className="flex items-center justify-between mb-5">
           <div>
-            <h3 className="text-xl font-bold text-slate-800">Recommended Booking Options</h3>
+            <h3 className="text-xl font-bold text-slate-800">{isVacantRoomsView ? 'Best-Fit Vacant Rooms' : 'Recommended Booking Options'}</h3>
             <p className="text-sm text-slate-500 mt-1">Secondary shortcuts drawn from rooms that are physically vacant in the selected real-time window.</p>
           </div>
           <div className="px-3 py-1 rounded-full bg-violet-50 text-violet-700 text-xs font-bold">{visibleRecommendedRooms.length} suggestions</div>
@@ -21225,8 +21646,8 @@ function LiveRoomAvailability() {
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
         <div className="flex items-center justify-between mb-5">
           <div>
-            <h3 className="text-xl font-bold text-slate-800">Live Availability Map</h3>
-            <p className="text-sm text-slate-500 mt-1">Primary operational view grouped by building, block/direct floors, and floor using actual requested-time vacancy rather than timing-profile slot visibility. Support-only spaces like restrooms, stores, and utilities are excluded.</p>
+            <h3 className="text-xl font-bold text-slate-800">{isVacantRoomsView ? 'Vacant Rooms by Building, Block and Floor' : 'Live Availability Map'}</h3>
+            <p className="text-sm text-slate-500 mt-1">{isVacantRoomsView ? 'Only rooms that are physically vacant and directly bookable in the selected time window are shown. Support-only spaces are excluded.' : 'Primary operational view grouped by building, block/direct floors, and floor using actual requested-time vacancy rather than timing-profile slot visibility. Support-only spaces like restrooms, stores, and utilities are excluded.'}</p>
           </div>
           <div className="text-xs font-bold uppercase tracking-[0.2em] text-slate-400">{roomDrilldownMatchedRooms.length} rooms</div>
         </div>

@@ -1,0 +1,42 @@
+MBU SmartCampus AI
+
+INFRASTRUCTURE MANAGEMENT
+
+Dashboard
+User Management
+Campus Management
+Building Management
+Block Management
+Floor Management
+Room Management
+School Management
+Department Management
+Timing Profile Management
+Academic Calendar
+Department Room Mapping
+Batch Room Allocation
+Equipment Management
+Schedule Records
+Timetable View
+Digital Twin
+Live Availability
+Room Bookings
+AI Room Recommendation
+Maintenance
+Analytics
+Utilization Reports
+Performance Insights
+M
+
+Master Admin
+
+Administrator
+
+Logout
+Timetable View
+
+System Status
+
+ONLINE
+
+Loading Timetable...

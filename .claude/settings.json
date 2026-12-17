@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node -e \"const Database = require\\('better-sqlite3'\\); const db = new Database\\('./campus.db'\\); const users = db.prepare\\('SELECT email, role FROM users LIMIT 5'\\).all\\(\\); console.log\\(JSON.stringify\\(users\\)\\); db.close\\(\\);\")",
+      "Bash(git commit -m ' *)",
+      "Skill(run)",
+      "Skill(run:*)",
+      "Bash(node -e \"const f = require\\('fs'\\); const s = f.readFileSync\\('test_timetable2.mjs','utf8'\\).replace\\(/localhost:3008/g,'localhost:3000'\\); f.writeFileSync\\('test_timetable3.mjs', s\\);\")",
+      "Bash(node test_timetable3.mjs)"
+    ]
+  }
+}
