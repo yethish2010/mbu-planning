@@ -8339,8 +8339,8 @@ function GenericCRUD({
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div className="relative">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative min-w-0 flex-1 basis-56">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
           <input
             type="text"
@@ -8351,10 +8351,10 @@ function GenericCRUD({
               if (!enableServerPagination) return;
               setCurrentPage(1);
             }}
-            className="pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+            className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-1 basis-[34rem] flex-wrap items-center justify-start gap-3">
           {onImport && (
             <>
               <input
@@ -8366,7 +8366,7 @@ function GenericCRUD({
               />
               <button
                 onClick={downloadTemplate}
-                className="flex items-center gap-2 bg-slate-50 text-slate-600 border border-slate-200 px-4 py-2 rounded-lg font-bold hover:bg-slate-100 transition-all"
+                className="flex items-center gap-2 whitespace-nowrap bg-slate-50 text-slate-600 border border-slate-200 px-4 py-2 rounded-lg font-bold hover:bg-slate-100 transition-all"
               >
                 <FileText size={18} />
                 Template
@@ -8374,7 +8374,7 @@ function GenericCRUD({
               <button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isImporting}
-                className="flex items-center gap-2 bg-emerald-50 text-emerald-700 border border-emerald-200 px-4 py-2 rounded-lg font-bold hover:bg-emerald-100 transition-all disabled:opacity-50"
+                className="flex items-center gap-2 whitespace-nowrap bg-emerald-50 text-emerald-700 border border-emerald-200 px-4 py-2 rounded-lg font-bold hover:bg-emerald-100 transition-all disabled:opacity-50"
               >
                 <FileSpreadsheet size={18} />
                 {isImporting ? 'Importing...' : 'Import Excel'}
@@ -8384,7 +8384,7 @@ function GenericCRUD({
           <button
             onClick={downloadExport}
             disabled={filteredData.length === 0}
-            className="flex items-center gap-2 bg-sky-50 text-sky-700 border border-sky-200 px-4 py-2 rounded-lg font-bold hover:bg-sky-100 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center gap-2 whitespace-nowrap bg-sky-50 text-sky-700 border border-sky-200 px-4 py-2 rounded-lg font-bold hover:bg-sky-100 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <FileSpreadsheet size={18} />
             Export Excel
@@ -8393,7 +8393,7 @@ function GenericCRUD({
           {lastImportAudit?.auditRows?.length ? (
             <button
               onClick={downloadImportAudit}
-              className="flex items-center gap-2 bg-amber-50 text-amber-700 border border-amber-200 px-4 py-2 rounded-lg font-bold hover:bg-amber-100 transition-all"
+              className="flex items-center gap-2 whitespace-nowrap bg-amber-50 text-amber-700 border border-amber-200 px-4 py-2 rounded-lg font-bold hover:bg-amber-100 transition-all"
             >
               <FileSpreadsheet size={18} />
               Download Audit
@@ -8402,7 +8402,7 @@ function GenericCRUD({
           {allowReset && (
             <button
               onClick={handleReset}
-              className="flex items-center gap-2 bg-rose-50 text-rose-600 border border-rose-200 px-4 py-2 rounded-lg font-bold hover:bg-rose-100 transition-all"
+              className="flex items-center gap-2 whitespace-nowrap bg-rose-50 text-rose-600 border border-rose-200 px-4 py-2 rounded-lg font-bold hover:bg-rose-100 transition-all"
             >
               <Trash2 size={18} />
               Reset
@@ -8411,7 +8411,7 @@ function GenericCRUD({
           <button
             type="button"
             onClick={openCreateModal}
-            className="flex items-center gap-2 bg-slate-900 text-white px-4 py-2 rounded-lg font-bold hover:bg-slate-800 transition-all"
+            className="flex items-center gap-2 whitespace-nowrap bg-slate-900 text-white px-4 py-2 rounded-lg font-bold hover:bg-slate-800 transition-all"
           >
             <Plus size={18} />
             Create {type}
@@ -10061,6 +10061,7 @@ function OfficialResponsibilitiesManagement() {
 function DesignationCatalogManagement() {
   const [categories, setCategories] = useState<any[]>([]);
   const [designations, setDesignations] = useState<any[]>([]);
+  const catalogStatuses = ['Draft', 'Active', 'Inactive'];
 
   const refreshLookups = async () => {
     invalidateSharedLookupCache(['/api/functional_categories', '/api/personnel_designations', '/api/designation_category_mappings']);
@@ -10069,6 +10070,99 @@ function DesignationCatalogManagement() {
     setDesignations(Array.isArray(designationData) ? designationData : []);
   };
   useEffect(() => { refreshLookups(); }, []);
+
+  const getImportText = (row: any, header: string) => row?.[header]?.toString().trim() || '';
+  const getImportStatus = (row: any, rowNumber: number) => {
+    const status = getImportText(row, 'Status') || 'Active';
+    if (!catalogStatuses.includes(status)) {
+      throw new Error(`Row ${rowNumber}: Status must be Draft, Active, or Inactive.`);
+    }
+    return status;
+  };
+
+  const importFunctionalCategories = async (rows: any[]) => {
+    const currentCategories = await apiJson('/api/functional_categories');
+    const byName = new Map((Array.isArray(currentCategories) ? currentCategories : []).map((item: any) => [normalizeLookupValue(item.category_name), item]));
+    for (const row of rows) {
+      const rowNumber = Number(row.__rowNumber) || 0;
+      const categoryName = getImportText(row, 'Functional Category');
+      if (!categoryName) throw new Error(`Row ${rowNumber}: Functional Category is required.`);
+      const payload = {
+        category_name: categoryName,
+        status: getImportStatus(row, rowNumber),
+        description: getImportText(row, 'Description'),
+      };
+      const existing = byName.get(normalizeLookupValue(categoryName));
+      const saved = await apiJson(existing ? `/api/functional_categories/${existing.id}` : '/api/functional_categories', {
+        method: existing ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      byName.set(normalizeLookupValue(categoryName), saved);
+    }
+  };
+
+  const importPersonnelDesignations = async (rows: any[]) => {
+    const currentDesignations = await apiJson('/api/personnel_designations');
+    const byName = new Map((Array.isArray(currentDesignations) ? currentDesignations : []).map((item: any) => [normalizeLookupValue(item.designation_name), item]));
+    for (const row of rows) {
+      const rowNumber = Number(row.__rowNumber) || 0;
+      const designationName = getImportText(row, 'Designation');
+      if (!designationName) throw new Error(`Row ${rowNumber}: Designation is required.`);
+      const payload = {
+        designation_name: designationName,
+        role_nature: getImportText(row, 'Role Nature'),
+        status: getImportStatus(row, rowNumber),
+        description: getImportText(row, 'Description'),
+      };
+      const existing = byName.get(normalizeLookupValue(designationName));
+      const saved = await apiJson(existing ? `/api/personnel_designations/${existing.id}` : '/api/personnel_designations', {
+        method: existing ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      byName.set(normalizeLookupValue(designationName), saved);
+    }
+  };
+
+  const importDesignationCategoryMappings = async (rows: any[]) => {
+    const [currentCategories, currentDesignations, currentMappings] = await Promise.all([
+      apiJson('/api/functional_categories'),
+      apiJson('/api/personnel_designations'),
+      apiJson('/api/designation_category_mappings'),
+    ]);
+    const categoryByName = new Map((Array.isArray(currentCategories) ? currentCategories : []).map((item: any) => [normalizeLookupValue(item.category_name), item]));
+    const designationByName = new Map((Array.isArray(currentDesignations) ? currentDesignations : []).map((item: any) => [normalizeLookupValue(item.designation_name), item]));
+    const mappingByPair = new Map((Array.isArray(currentMappings) ? currentMappings : []).map((item: any) => [`${item.designation_id}:${item.functional_category_id}`, item]));
+    for (const row of rows) {
+      const rowNumber = Number(row.__rowNumber) || 0;
+      const designationName = getImportText(row, 'Designation');
+      const categoryName = getImportText(row, 'Functional Category');
+      if (!designationName || !categoryName) throw new Error(`Row ${rowNumber}: Designation and Functional Category are required.`);
+      const designation = designationByName.get(normalizeLookupValue(designationName));
+      const category = categoryByName.get(normalizeLookupValue(categoryName));
+      if (!designation) throw new Error(`Row ${rowNumber}: Designation "${designationName}" was not found. Import personnel designations first.`);
+      if (!category) throw new Error(`Row ${rowNumber}: Functional Category "${categoryName}" was not found. Import functional categories first.`);
+      const primaryValue = getImportText(row, 'Default Category') || 'No';
+      if (!['Yes', 'No', '1', '0'].includes(primaryValue)) {
+        throw new Error(`Row ${rowNumber}: Default Category must be Yes or No.`);
+      }
+      const payload = {
+        designation_id: Number(designation.id),
+        functional_category_id: Number(category.id),
+        is_primary: ['Yes', '1'].includes(primaryValue) ? 1 : 0,
+        status: getImportStatus(row, rowNumber),
+      };
+      const pairKey = `${designation.id}:${category.id}`;
+      const existing = mappingByPair.get(pairKey);
+      const saved = await apiJson(existing ? `/api/designation_category_mappings/${existing.id}` : '/api/designation_category_mappings', {
+        method: existing ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      mappingByPair.set(pairKey, saved);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -10081,20 +10175,41 @@ function DesignationCatalogManagement() {
           { key: 'category_name', label: 'Functional Category' },
           { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
           { key: 'description', label: 'Description', type: 'textarea', required: false, fullWidth: true },
-        ]} apiPath="/api/functional_categories" initialFormData={{ status: 'Draft' }} onDataChanged={refreshLookups} />
+        ]} apiPath="/api/functional_categories" initialFormData={{ status: 'Draft' }} onDataChanged={refreshLookups}
+          onImport={importFunctionalCategories}
+          templateConfig={{
+            headers: ['Functional Category', 'Status', 'Description'],
+            exampleRows: [{ 'Functional Category': 'Academic Leadership', Status: 'Active', Description: 'Leadership positions responsible for academic schools, departments, and programmes.' }],
+            instructions: ['Import Functional Categories before Personnel Designations and Designation–Functional Category Mappings.', 'Functional Category must be unique. Existing categories with the same name are updated.'],
+          }}
+        />
         <GenericCRUD type="Personnel Designation" fields={[
           { key: 'designation_name', label: 'Designation' },
           { key: 'role_nature', label: 'Role Nature', required: false },
           { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
           { key: 'description', label: 'Description', type: 'textarea', required: false, fullWidth: true },
-        ]} apiPath="/api/personnel_designations" initialFormData={{ status: 'Draft' }} onDataChanged={refreshLookups} />
+        ]} apiPath="/api/personnel_designations" initialFormData={{ status: 'Draft' }} onDataChanged={refreshLookups}
+          onImport={importPersonnelDesignations}
+          templateConfig={{
+            headers: ['Designation', 'Role Nature', 'Status', 'Description'],
+            exampleRows: [{ Designation: 'Head of Department', 'Role Nature': 'Leadership', Status: 'Active', Description: 'Department-level academic and administrative leadership position.' }],
+            instructions: ['Import Personnel Designations after Functional Categories.', 'Designation must be unique. Existing designations with the same name are updated.'],
+          }}
+        />
       </div>
       <GenericCRUD type="Designation - Functional Category Mapping" fields={[
         { key: 'designation_id', label: 'Designation', type: 'select', options: designations.map(item => ({ value: item.id, label: `${item.designation_name} (${item.status})` })) },
         { key: 'functional_category_id', label: 'Functional Category', type: 'select', options: categories.map(item => ({ value: item.id, label: `${item.category_name} (${item.status})` })) },
         { key: 'is_primary', label: 'Default Category', type: 'select', options: [{ value: '1', label: 'Yes' }, { value: '0', label: 'No' }] },
         { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
-      ]} apiPath="/api/designation_category_mappings" initialFormData={{ status: 'Draft', is_primary: '0' }} prepareFormData={(item: any) => ({ ...item, designation_id: item.designation_id?.toString() || '', functional_category_id: item.functional_category_id?.toString() || '', is_primary: item.is_primary ? '1' : '0' })} prepareSubmitData={(data: any) => ({ ...data, designation_id: Number(data.designation_id), functional_category_id: Number(data.functional_category_id), is_primary: data.is_primary === '1' ? 1 : 0 })} onDataChanged={refreshLookups} />
+      ]} apiPath="/api/designation_category_mappings" initialFormData={{ status: 'Draft', is_primary: '0' }} prepareFormData={(item: any) => ({ ...item, designation_id: item.designation_id?.toString() || '', functional_category_id: item.functional_category_id?.toString() || '', is_primary: item.is_primary ? '1' : '0' })} prepareSubmitData={(data: any) => ({ ...data, designation_id: Number(data.designation_id), functional_category_id: Number(data.functional_category_id), is_primary: data.is_primary === '1' ? 1 : 0 })} onDataChanged={refreshLookups}
+        onImport={importDesignationCategoryMappings}
+        templateConfig={{
+          headers: ['Designation', 'Functional Category', 'Default Category', 'Status'],
+          exampleRows: [{ Designation: 'Head of Department', 'Functional Category': 'Academic Leadership', 'Default Category': 'Yes', Status: 'Active' }],
+          instructions: ['Import Functional Categories and Personnel Designations before importing mappings.', 'Designation and Functional Category must exactly match their catalog names. Use Yes for the designation’s default category; otherwise use No.'],
+        }}
+      />
     </div>
   );
 }
