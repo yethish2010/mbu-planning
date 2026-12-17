@@ -7890,6 +7890,8 @@ function GenericCRUD({
   serverSearchFields,
   serverSortKey,
   serverQueryParams,
+  isActive = true,
+  beforeFormOpen,
   templateConfig: templateConfigOverride,
   initialFormData = {},
   allowReset = true,
@@ -7913,6 +7915,8 @@ function GenericCRUD({
   serverSearchFields?: string[],
   serverSortKey?: string,
   serverQueryParams?: Record<string, string>,
+  isActive?: boolean,
+  beforeFormOpen?: () => Promise<void> | void,
   templateConfig?: { headers?: string[]; exampleRows?: Record<string, any>[]; instructions?: string[] },
   initialFormData?: Record<string, any>,
   allowReset?: boolean,
@@ -7994,11 +7998,12 @@ function GenericCRUD({
   };
 
   useEffect(() => {
+    if (!isActive) return;
     fetchData();
-  }, [apiPath, currentPage, pageSize, enableServerPagination, JSON.stringify(serverQueryParams || {})]);
+  }, [apiPath, currentPage, pageSize, enableServerPagination, isActive, JSON.stringify(serverQueryParams || {})]);
 
   useEffect(() => {
-    if (!enableServerPagination) return;
+    if (!isActive || !enableServerPagination) return;
     if (!searchTerm.trim()) return;
     const timer = window.setTimeout(() => {
       fetchData();
@@ -8027,7 +8032,8 @@ function GenericCRUD({
   const getMultiSelectValues = (value: any) =>
     value?.toString().split(',').map((part: string) => part.trim()).filter(Boolean) || [];
 
-  const openCreateModal = () => {
+  const openCreateModal = async () => {
+    await beforeFormOpen?.();
     setOpenMultiSelectKey(null);
     setVisiblePasswordFields({});
     setEditingItem(null);
@@ -8101,6 +8107,10 @@ function GenericCRUD({
       setCurrentPage(totalPages);
     }
   }, [currentPage, totalPages, enableServerPagination]);
+
+  // Keep inactive catalogue tabs mounted so their local search/page state is
+  // retained, but remove their table DOM and pause their data requests.
+  if (!isActive) return null;
   const sanitizeExcelName = (value: string) => value.replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Export';
 
   const downloadTemplate = async () => {
@@ -8410,7 +8420,7 @@ function GenericCRUD({
           )}
           <button
             type="button"
-            onClick={openCreateModal}
+            onClick={() => { void openCreateModal(); }}
             className="flex items-center gap-2 whitespace-nowrap bg-slate-900 text-white px-4 py-2 rounded-lg font-bold hover:bg-slate-800 transition-all"
           >
             <Plus size={18} />
@@ -8524,7 +8534,14 @@ function GenericCRUD({
                 <td className="px-6 py-4 text-right space-x-2">
                   {rowActions ? rowActions(item) : null}
                   <button
-                    onClick={() => { setEditingItem(item); setFormData(prepareFormData ? prepareFormData(item) : item); setIsModalOpen(true); }}
+                    onClick={() => {
+                      void (async () => {
+                        await beforeFormOpen?.();
+                        setEditingItem(item);
+                        setFormData(prepareFormData ? prepareFormData(item) : item);
+                        setIsModalOpen(true);
+                      })();
+                    }}
                     className="p-2 text-slate-400 hover:text-emerald-600 transition-colors"
                   >
                     <Edit2 size={16} />
@@ -10061,15 +10078,28 @@ function OfficialResponsibilitiesManagement() {
 function DesignationCatalogManagement() {
   const [categories, setCategories] = useState<any[]>([]);
   const [designations, setDesignations] = useState<any[]>([]);
+  const [catalogCounts, setCatalogCounts] = useState({ categories: 0, designations: 0, mappings: 0 });
+  const [activeCatalogTab, setActiveCatalogTab] = useState<'categories' | 'designations' | 'mappings'>('categories');
   const catalogStatuses = ['Draft', 'Active', 'Inactive'];
 
-  const refreshLookups = async () => {
-    invalidateSharedLookupCache(['/api/functional_categories', '/api/personnel_designations', '/api/designation_category_mappings']);
-    const [categoryData, designationData] = await fetchSharedLookupJsons(['/api/functional_categories', '/api/personnel_designations']);
+  const refreshCatalogSummary = async () => {
+    const summary = await apiJson('/api/designation_catalog_summary');
+    setCatalogCounts({
+      categories: Number(summary?.functional_categories || 0),
+      designations: Number(summary?.personnel_designations || 0),
+      mappings: Number(summary?.designation_category_mappings || 0),
+    });
+  };
+  const loadMappingFormLookups = async () => {
+    const [categoryData, designationData] = await fetchSharedLookupJsons([
+      '/api/functional_categories',
+      '/api/personnel_designations',
+    ]);
     setCategories(Array.isArray(categoryData) ? categoryData : []);
     setDesignations(Array.isArray(designationData) ? designationData : []);
   };
-  useEffect(() => { refreshLookups(); }, []);
+  const refreshLookups = refreshCatalogSummary;
+  useEffect(() => { void refreshCatalogSummary(); }, []);
 
   const getImportText = (row: any, header: string) => row?.[header]?.toString().trim() || '';
   const getImportStatus = (row: any, rowNumber: number) => {
@@ -10169,13 +10199,45 @@ function DesignationCatalogManagement() {
       <div className="rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-950">
         Manage university designations independently from login roles. Creating or importing a designation does not create an account or grant application access.
       </div>
-      <CatalogMasterImport kind="designation" onImported={refreshLookups} />
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+      <CatalogMasterImport kind="designation" onImported={refreshCatalogSummary} />
+      <div className="rounded-2xl border border-slate-200 bg-white p-2 shadow-sm" role="tablist" aria-label="Designation catalog sections">
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 'categories' as const, label: 'Functional Categories', count: catalogCounts.categories },
+            { id: 'designations' as const, label: 'Personnel Designations', count: catalogCounts.designations },
+            { id: 'mappings' as const, label: 'Category Mappings', count: catalogCounts.mappings },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeCatalogTab === tab.id}
+              aria-controls={`designation-catalog-${tab.id}`}
+              onClick={() => setActiveCatalogTab(tab.id)}
+              className={`flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-colors ${
+                activeCatalogTab === tab.id
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <span className="truncate">{tab.label}</span>
+              <span className={`rounded-full px-2 py-0.5 text-xs ${
+                activeCatalogTab === tab.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+              }`}>{tab.count}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div id="designation-catalog-categories" role="tabpanel">
         <GenericCRUD type="Functional Category" fields={[
           { key: 'category_name', label: 'Functional Category' },
           { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
           { key: 'description', label: 'Description', type: 'textarea', required: false, fullWidth: true },
-        ]} apiPath="/api/functional_categories" initialFormData={{ status: 'Draft' }} onDataChanged={refreshLookups}
+        ]} apiPath="/api/functional_categories" initialFormData={{ status: 'Draft' }} onDataChanged={refreshCatalogSummary}
+          isActive={activeCatalogTab === 'categories'}
+          enableServerPagination
+          serverSearchFields={['category_name', 'status', 'description']}
+          serverSortKey="category_name"
           onImport={importFunctionalCategories}
           templateConfig={{
             headers: ['Functional Category', 'Status', 'Description'],
@@ -10183,12 +10245,18 @@ function DesignationCatalogManagement() {
             instructions: ['Import Functional Categories before Personnel Designations and Designation–Functional Category Mappings.', 'Functional Category must be unique. Existing categories with the same name are updated.'],
           }}
         />
+      </div>
+      <div id="designation-catalog-designations" role="tabpanel">
         <GenericCRUD type="Personnel Designation" fields={[
           { key: 'designation_name', label: 'Designation' },
           { key: 'role_nature', label: 'Role Nature', required: false },
           { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
           { key: 'description', label: 'Description', type: 'textarea', required: false, fullWidth: true },
-        ]} apiPath="/api/personnel_designations" initialFormData={{ status: 'Draft' }} onDataChanged={refreshLookups}
+        ]} apiPath="/api/personnel_designations" initialFormData={{ status: 'Draft' }} onDataChanged={refreshCatalogSummary}
+          isActive={activeCatalogTab === 'designations'}
+          enableServerPagination
+          serverSearchFields={['designation_name', 'role_nature', 'status', 'description']}
+          serverSortKey="designation_name"
           onImport={importPersonnelDesignations}
           templateConfig={{
             headers: ['Designation', 'Role Nature', 'Status', 'Description'],
@@ -10197,19 +10265,31 @@ function DesignationCatalogManagement() {
           }}
         />
       </div>
-      <GenericCRUD type="Designation - Functional Category Mapping" fields={[
-        { key: 'designation_id', label: 'Designation', type: 'select', options: designations.map(item => ({ value: item.id, label: `${item.designation_name} (${item.status})` })) },
-        { key: 'functional_category_id', label: 'Functional Category', type: 'select', options: categories.map(item => ({ value: item.id, label: `${item.category_name} (${item.status})` })) },
-        { key: 'is_primary', label: 'Default Category', type: 'select', options: [{ value: '1', label: 'Yes' }, { value: '0', label: 'No' }] },
-        { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
-      ]} apiPath="/api/designation_category_mappings" initialFormData={{ status: 'Draft', is_primary: '0' }} prepareFormData={(item: any) => ({ ...item, designation_id: item.designation_id?.toString() || '', functional_category_id: item.functional_category_id?.toString() || '', is_primary: item.is_primary ? '1' : '0' })} prepareSubmitData={(data: any) => ({ ...data, designation_id: Number(data.designation_id), functional_category_id: Number(data.functional_category_id), is_primary: data.is_primary === '1' ? 1 : 0 })} onDataChanged={refreshLookups}
-        onImport={importDesignationCategoryMappings}
-        templateConfig={{
-          headers: ['Designation', 'Functional Category', 'Default Category', 'Status'],
-          exampleRows: [{ Designation: 'Head of Department', 'Functional Category': 'Academic Leadership', 'Default Category': 'Yes', Status: 'Active' }],
-          instructions: ['Import Functional Categories and Personnel Designations before importing mappings.', 'Designation and Functional Category must exactly match their catalog names. Use Yes for the designation’s default category; otherwise use No.'],
-        }}
-      />
+      <div id="designation-catalog-mappings" role="tabpanel" className="space-y-4">
+        {(!catalogCounts.categories || !catalogCounts.designations) && activeCatalogTab === 'mappings' && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900">
+            Create or import Functional Categories and Personnel Designations before creating category mappings.
+          </div>
+        )}
+        <GenericCRUD type="Designation - Functional Category Mapping" fields={[
+          { key: 'designation_id', label: 'Designation', type: 'select', options: designations.map(item => ({ value: item.id, label: `${item.designation_name} (${item.status})` })), render: (item: any) => item.designation_name || item.designation_id },
+          { key: 'functional_category_id', label: 'Functional Category', type: 'select', options: categories.map(item => ({ value: item.id, label: `${item.category_name} (${item.status})` })), render: (item: any) => item.functional_category_name || item.functional_category_id },
+          { key: 'is_primary', label: 'Default Category', type: 'select', options: [{ value: '1', label: 'Yes' }, { value: '0', label: 'No' }] },
+          { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Active', 'Inactive'] },
+        ]} apiPath="/api/designation_category_mappings" initialFormData={{ status: 'Draft', is_primary: '0' }} prepareFormData={(item: any) => ({ ...item, designation_id: item.designation_id?.toString() || '', functional_category_id: item.functional_category_id?.toString() || '', is_primary: item.is_primary ? '1' : '0' })} prepareSubmitData={(data: any) => ({ ...data, designation_id: Number(data.designation_id), functional_category_id: Number(data.functional_category_id), is_primary: data.is_primary === '1' ? 1 : '0' })} onDataChanged={refreshLookups}
+          isActive={activeCatalogTab === 'mappings'}
+          beforeFormOpen={loadMappingFormLookups}
+          enableServerPagination
+          serverSearchFields={['designation_name', 'functional_category_name', 'status']}
+          serverSortKey="designation_name"
+          onImport={importDesignationCategoryMappings}
+          templateConfig={{
+            headers: ['Designation', 'Functional Category', 'Default Category', 'Status'],
+            exampleRows: [{ Designation: 'Head of Department', 'Functional Category': 'Academic Leadership', 'Default Category': 'Yes', Status: 'Active' }],
+            instructions: ['Import Functional Categories and Personnel Designations before importing mappings.', 'Designation and Functional Category must exactly match their catalog names. Use Yes for the designation’s default category; otherwise use No.'],
+          }}
+        />
+      </div>
     </div>
   );
 }
@@ -10964,10 +11044,13 @@ function RoomManagement() {
     const directBlock = buildingBlocks.find(block => isImplicitBuildingBlock(block, selectedBuilding));
     const directHasFloors = directBlock && floors.some(floor => idsMatch(floor.block_id, directBlock.id));
 
-    return [
-      ...(directHasFloors ? [{ value: directBlock.id, label: 'Direct floors' }] : []),
-      ...visibleBlocks.map(block => ({ value: block.id, label: block.name })),
-    ];
+    // A building is either block-based or direct-floor based for this filter.
+    // Do not expose the internal direct-floor record beside real blocks.
+    if (visibleBlocks.length > 0) {
+      return visibleBlocks.map(block => ({ value: block.id, label: block.name }));
+    }
+
+    return directHasFloors ? [{ value: directBlock.id, label: 'Direct floors' }] : [];
   };
 
   const getRoomFilterFloorOptions = () => {
@@ -10990,13 +11073,19 @@ function RoomManagement() {
     .filter(building => !roomFilters.campus_id || idsMatch(building.campus_id, roomFilters.campus_id))
     .sort((a, b) => a.name?.localeCompare(b.name || '') || 0);
   const roomFilterBlockOptions = getRoomFilterBlockOptions();
+  // A direct-floor building has an internal technical block record only so
+  // floors can retain a stable database relationship. It is not a real user
+  // selectable block, so show the block filter only when real blocks exist.
+  const showRoomBlockFilter = Boolean(roomFilters.building_id) && roomFilterBlockOptions.some(
+    option => option.label !== 'Direct floors'
+  );
   const roomFilterFloorOptions = getRoomFilterFloorOptions();
   const hasActiveRoomFilters = Object.values(roomFilters).some(Boolean);
   const roomServerQueryParams = Object.fromEntries(
     Object.entries(roomFilters).filter(([, value]) => !!value)
   ) as Record<string, string>;
   const roomFilterControls = (
-    <div className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+    <div className={cn('grid grid-cols-1 gap-3 items-end', showRoomBlockFilter ? 'md:grid-cols-5' : 'md:grid-cols-4')}>
       <div>
         <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Campus</label>
         <select
@@ -11038,7 +11127,7 @@ function RoomManagement() {
         </select>
       </div>
 
-      <div>
+      {showRoomBlockFilter && <div>
         <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Block / Direct Floors</label>
         <select
           value={roomFilters.block_id}
@@ -11050,12 +11139,12 @@ function RoomManagement() {
           disabled={!roomFilters.building_id}
           className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-slate-100 disabled:text-slate-400"
         >
-          <option value="">All blocks/direct floors</option>
+          <option value="">All blocks</option>
           {roomFilterBlockOptions.map(option => (
             <option key={option.value} value={option.value}>{option.label}</option>
           ))}
         </select>
-      </div>
+      </div>}
 
       <div>
         <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Floor</label>
@@ -12325,10 +12414,13 @@ function RoomManagement() {
         };
 
         const blockSummarySectionRows = new Map<string, number>();
+        // This worksheet exists only for buildings with real blocks. Direct-floor
+        // buildings continue directly to Floor Summary without a fake block tab.
+        let blockSummarySheet: any | null = null;
         if (reportHasBlockSummary) {
         // Create this worksheet before any block helper captures it. This keeps
         // the visual export safe for buildings that contain multiple blocks.
-        const blockSummarySheet = workbook.addWorksheet('Block Summary');
+        blockSummarySheet = workbook.addWorksheet('Block Summary');
         const addInlineBlockVisualSummary = (
           group: { label: string; rooms: any[] },
           startRow: number,
@@ -12676,7 +12768,7 @@ function RoomManagement() {
             row.getCell(column).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
           });
         });
-        if (reportHasBlockSummary) blockInventoryGroups.forEach((group, index) => {
+        if (reportHasBlockSummary && blockSummarySheet) blockInventoryGroups.forEach((group, index) => {
           const row = index + 12;
           const sectionRow = blockSummarySectionRows.get(group.label);
           dashboard.getCell(row, 1).value = sectionRow ? { text: group.label, hyperlink: `#'Block Summary'!A${sectionRow}` } : group.label;

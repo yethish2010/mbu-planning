@@ -4620,7 +4620,10 @@ var SERVER_PAGINATION_TABLES = /* @__PURE__ */ new Set([
   "batch_room_allocations",
   "hod_room_allocations",
   "department_allocations",
-  "schedules"
+  "schedules",
+  "functional_categories",
+  "personnel_designations",
+  "designation_category_mappings"
 ]);
 var compareServerSortValues = (left, right) => {
   const leftValue = left == null ? "" : left.toString();
@@ -5914,9 +5917,31 @@ app.post("/api/designation-catalog/import", authenticate, async (req, res) => {
     res.status(400).json({ error: err.message || "Designation catalog import failed." });
   }
 });
+app.get("/api/designation_catalog_summary", authenticate, async (req, res) => {
+  if (!canManageDesignationCatalog(req.user?.role)) {
+    return res.status(403).json({ error: "Only Admin or Master Admin can view the designation catalog." });
+  }
+  try {
+    const [categoryCount, designationCount, mappingCount] = await Promise.all([
+      db.prepare("SELECT COUNT(*) as total FROM functional_categories").get(),
+      db.prepare("SELECT COUNT(*) as total FROM personnel_designations").get(),
+      db.prepare("SELECT COUNT(*) as total FROM designation_category_mappings").get()
+    ]);
+    return res.json({
+      functional_categories: Number(categoryCount?.total || 0),
+      personnel_designations: Number(designationCount?.total || 0),
+      designation_category_mappings: Number(mappingCount?.total || 0)
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || "Unable to load designation catalog totals." });
+  }
+});
 var createCrudRoutes = (tableName, idField = "id") => {
   app.get(`/api/${tableName}`, authenticate, async (req, res) => {
     try {
+      if (DESIGNATION_CATALOG_TABLES.has(tableName) && !canManageDesignationCatalog(req.user?.role)) {
+        return res.status(403).json({ error: "Only Admin or Master Admin can view the designation catalog." });
+      }
       const wantsPagination = SERVER_PAGINATION_TABLES.has(tableName) && req.query.paginate?.toString() === "1";
       const wantsServerQuery = SERVER_PAGINATION_TABLES.has(tableName) && (wantsPagination || !!req.query.q?.toString().trim() || !!req.query.sortKey?.toString().trim());
       const requestedSearch = req.query.q?.toString().trim() || "";
@@ -5990,6 +6015,50 @@ var createCrudRoutes = (tableName, idField = "id") => {
         await maybeSyncBatchAllocationStatuses();
       }
       if (wantsServerQuery) {
+        if (tableName === "designation_category_mappings") {
+          const mappingValues = [];
+          const mappingWhereClauses = [];
+          if (requestedSearch) {
+            const searchValue = `%${requestedSearch.toLowerCase()}%`;
+            mappingWhereClauses.push(`(
+              LOWER(CAST(pd.designation_name AS TEXT)) LIKE ?
+              OR LOWER(CAST(fc.category_name AS TEXT)) LIKE ?
+              OR LOWER(CAST(COALESCE(dcm.status, '') AS TEXT)) LIKE ?
+            )`);
+            mappingValues.push(searchValue, searchValue, searchValue);
+          }
+          const mappingWhereSql = mappingWhereClauses.length ? `WHERE ${mappingWhereClauses.join(" AND ")}` : "";
+          const mappingSortColumns = {
+            designation_name: "pd.designation_name",
+            functional_category_name: "fc.category_name",
+            status: "dcm.status",
+            is_primary: "dcm.is_primary",
+            id: "dcm.id"
+          };
+          const mappingSortColumn = mappingSortColumns[requestedSortKey] || "pd.designation_name";
+          const totalRow = await db.prepare(`
+            SELECT COUNT(*) as total
+            FROM designation_category_mappings dcm
+            INNER JOIN personnel_designations pd ON pd.id = dcm.designation_id
+            INNER JOIN functional_categories fc ON fc.id = dcm.functional_category_id
+            ${mappingWhereSql}
+          `).get(...mappingValues);
+          const mappingItems = await db.prepare(`
+            SELECT dcm.*, pd.designation_name, fc.category_name AS functional_category_name
+            FROM designation_category_mappings dcm
+            INNER JOIN personnel_designations pd ON pd.id = dcm.designation_id
+            INNER JOIN functional_categories fc ON fc.id = dcm.functional_category_id
+            ${mappingWhereSql}
+            ORDER BY ${mappingSortColumn} ${requestedSortDir.toUpperCase()}, dcm.id ASC
+            LIMIT ? OFFSET ?
+          `).all(...mappingValues, requestedPageSize, (requestedPage - 1) * requestedPageSize);
+          return res.json({
+            items: mappingItems,
+            total: Number(totalRow?.total || 0),
+            page: requestedPage,
+            pageSize: requestedPageSize
+          });
+        }
         const rawColumns = db.dialect === "postgres" ? await db.prepare(`SELECT column_name as name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ?`).all(tableName) : await db.prepare(`PRAGMA table_info(${tableName})`).all();
         const tableColumns = rawColumns.map((column) => column?.name?.toString()).filter(Boolean);
         const allowedSearchFields = (searchFields.length > 0 ? searchFields : tableColumns).filter((field) => tableColumns.includes(field));
