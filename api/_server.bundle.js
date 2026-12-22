@@ -548,12 +548,30 @@ var getPrimarySchemaSql = (dialect) => {
       FOREIGN KEY(functional_category_id) REFERENCES functional_categories(id)
     );
 
+    -- An official is a university person record. It is intentionally separate
+    -- from a login account: many office holders need a designation, responsibility
+    -- and cabin, but never need application access.
+    CREATE TABLE IF NOT EXISTS officials (
+      id ${idDefinition},
+      official_code TEXT UNIQUE,
+      full_name TEXT NOT NULL,
+      employee_id TEXT,
+      email TEXT,
+      linked_user_id INTEGER UNIQUE,
+      status TEXT NOT NULL DEFAULT 'Active',
+      remarks TEXT,
+      created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(linked_user_id) REFERENCES users(id)
+    );
+
     -- Assignment records express institutional responsibility. They do not
-    -- grant application permissions and do not replace the HOD workflow.
+    -- grant application permissions. HOD records use assignment_kind = 'HOD'
+    -- and remain separate from optional application user accounts.
     CREATE TABLE IF NOT EXISTS official_responsibility_assignments (
       id ${idDefinition},
       assignment_kind TEXT NOT NULL,
-      user_id INTEGER NOT NULL,
+      user_id INTEGER,
+      official_id INTEGER,
       designation_id INTEGER NOT NULL,
       responsibility_title TEXT,
       scope_type TEXT NOT NULL,
@@ -566,6 +584,7 @@ var getPrimarySchemaSql = (dialect) => {
       remarks TEXT,
       created_at ${timestampType} DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY(user_id) REFERENCES users(id),
+      FOREIGN KEY(official_id) REFERENCES officials(id),
       FOREIGN KEY(designation_id) REFERENCES personnel_designations(id),
       FOREIGN KEY(school_id) REFERENCES schools(id),
       FOREIGN KEY(department_id) REFERENCES departments(id)
@@ -757,11 +776,13 @@ var getPrimarySchemaSql = (dialect) => {
       id ${idDefinition},
       academic_calendar_id INTEGER,
       school_id INTEGER NOT NULL,
-      department_id INTEGER NOT NULL,
+      department_id INTEGER,
       room_id INTEGER NOT NULL,
       semester TEXT,
       room_type TEXT,
       capacity INTEGER,
+      mapping_mode TEXT DEFAULT 'Shared',
+      priority_level INTEGER,
       start_date DATE,
       end_date DATE,
       status TEXT DEFAULT 'Active',
@@ -794,6 +815,7 @@ var getPrimarySchemaSql = (dialect) => {
       id ${idDefinition},
       assignee_type TEXT NOT NULL,
       official_user_id INTEGER,
+      official_id INTEGER,
       department_id INTEGER,
       scope_type TEXT NOT NULL,
       building_id INTEGER NOT NULL,
@@ -807,6 +829,7 @@ var getPrimarySchemaSql = (dialect) => {
       end_date DATE,
       notes TEXT,
       FOREIGN KEY(official_user_id) REFERENCES users(id),
+      FOREIGN KEY(official_id) REFERENCES officials(id),
       FOREIGN KEY(department_id) REFERENCES departments(id),
       FOREIGN KEY(building_id) REFERENCES buildings(id),
       FOREIGN KEY(block_id) REFERENCES blocks(id),
@@ -872,6 +895,8 @@ var getPrimarySchemaSql = (dialect) => {
       start_date DATE NOT NULL,
       end_date DATE NOT NULL,
       allocation_mode TEXT DEFAULT 'Shared',
+      source_mapping_mode TEXT DEFAULT 'Shared',
+      mapping_priority INTEGER,
       allocation_pattern TEXT DEFAULT 'Single Room',
       split_group_id TEXT,
       room_type TEXT,
@@ -997,13 +1022,17 @@ if (process.env.DATABASE_RESET === "true" && (!databaseProvider || databaseProvi
 var db;
 var dbInitializationError = null;
 var seedAdmin = async () => {
-  const admin = await db.prepare("SELECT * FROM users WHERE role = 'Administrator'").get();
+  const admin = await db.prepare(`
+    SELECT * FROM users
+    WHERE LOWER(email) = LOWER('admin@smartcampus.ai')
+    LIMIT 1
+  `).get();
   if (!admin) {
     const hashedPassword = bcrypt.hashSync("admin123", 10);
     await db.prepare(`
       INSERT INTO users (full_name, employee_id, role, email, password)
       VALUES (?, ?, ?, ?, ?)
-    `).run("Master Admin", "ADMIN001", "Administrator", "admin@smartcampus.ai", hashedPassword);
+    `).run("Master Admin", "ADMIN001", "Master Admin", "admin@smartcampus.ai", hashedPassword);
     console.log("Master Admin created: admin@smartcampus.ai / admin123");
   }
 };
@@ -1096,6 +1125,8 @@ await ensureColumn("department_allocations", "academic_calendar_id", "INTEGER");
 await ensureColumn("department_allocations", "start_date", "DATE");
 await ensureColumn("department_allocations", "end_date", "DATE");
 await ensureColumn("department_allocations", "status", "TEXT DEFAULT 'Active'");
+await ensureColumn("department_allocations", "mapping_mode", "TEXT DEFAULT 'Shared'");
+await ensureColumn("department_allocations", "priority_level", "INTEGER");
 await ensureColumn("hod_room_allocations", "academic_calendar_id", "INTEGER");
 await ensureColumn("hod_room_allocations", "start_date", "DATE");
 await ensureColumn("hod_room_allocations", "end_date", "DATE");
@@ -1132,6 +1163,8 @@ await ensureColumn("users", "access_scope", "TEXT");
 await ensureColumn("users", "access_paths", "TEXT");
 await ensureColumn("users", "dashboard_view_mode", "TEXT");
 await ensureColumn("users", "force_password_change", "INTEGER DEFAULT 0");
+await ensureColumn("official_responsibility_assignments", "official_id", "INTEGER");
+await ensureColumn("space_assignments", "official_id", "INTEGER");
 await ensureColumn("bookings", "requester_user_id", "INTEGER");
 await ensureColumn("user_school_assignments", "is_primary", "INTEGER DEFAULT 0");
 await ensureColumn("user_school_assignments", "valid_from", "DATE");
@@ -1142,6 +1175,8 @@ await ensureColumn("user_department_assignments", "valid_from", "DATE");
 await ensureColumn("user_department_assignments", "valid_until", "DATE");
 await ensureColumn("user_department_assignments", "status", "TEXT DEFAULT 'Active'");
 await ensureColumn("batch_room_allocations", "allocation_mode", "TEXT DEFAULT 'Shared'");
+await ensureColumn("batch_room_allocations", "source_mapping_mode", "TEXT DEFAULT 'Shared'");
+await ensureColumn("batch_room_allocations", "mapping_priority", "INTEGER");
 await ensureColumn("batch_room_allocations", "allocation_pattern", "TEXT DEFAULT 'Single Room'");
 await ensureColumn("batch_room_allocations", "split_group_id", "TEXT");
 await ensureColumn("academic_calendars", "timing_profile_id", "INTEGER");
@@ -1152,6 +1187,211 @@ await ensureColumn("cameras", "camera_ip", "TEXT");
 await ensureColumn("cameras", "camera_make", "TEXT");
 await ensureColumn("cameras", "public_ip", "TEXT");
 await ensureColumn("cameras", "stream_transport", "TEXT");
+var makeOfficialResponsibilitiesIndependentOfLogin = async () => {
+  if (db.dialect === "postgres") {
+    await db.exec("ALTER TABLE official_responsibility_assignments ALTER COLUMN user_id DROP NOT NULL");
+  } else {
+    const columns = await db.prepare("PRAGMA table_info(official_responsibility_assignments)").all();
+    const userIdColumn = columns.find((column) => column.name === "user_id");
+    if (userIdColumn?.notnull) {
+      await db.transaction(async (transactionDb) => {
+        await transactionDb.exec(`
+          CREATE TABLE official_responsibility_assignments_next (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            assignment_kind TEXT NOT NULL,
+            user_id INTEGER,
+            official_id INTEGER,
+            designation_id INTEGER NOT NULL,
+            responsibility_title TEXT,
+            scope_type TEXT NOT NULL,
+            scope_name TEXT,
+            school_id INTEGER,
+            department_id INTEGER,
+            effective_from TEXT,
+            effective_to TEXT,
+            status TEXT NOT NULL DEFAULT 'Active',
+            remarks TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(user_id) REFERENCES users(id),
+            FOREIGN KEY(official_id) REFERENCES officials(id),
+            FOREIGN KEY(designation_id) REFERENCES personnel_designations(id),
+            FOREIGN KEY(school_id) REFERENCES schools(id),
+            FOREIGN KEY(department_id) REFERENCES departments(id)
+          );
+          INSERT INTO official_responsibility_assignments_next (
+            id, assignment_kind, user_id, official_id, designation_id,
+            responsibility_title, scope_type, scope_name, school_id, department_id,
+            effective_from, effective_to, status, remarks, created_at
+          )
+          SELECT
+            id, assignment_kind, user_id, official_id, designation_id,
+            responsibility_title, scope_type, scope_name, school_id, department_id,
+            effective_from, effective_to, status, remarks, created_at
+          FROM official_responsibility_assignments;
+          DROP TABLE official_responsibility_assignments;
+          ALTER TABLE official_responsibility_assignments_next RENAME TO official_responsibility_assignments;
+        `);
+      });
+    }
+  }
+  await db.exec("CREATE INDEX IF NOT EXISTS idx_official_responsibility_assignments_official_id ON official_responsibility_assignments(official_id)");
+  await db.exec("CREATE INDEX IF NOT EXISTS idx_space_assignments_official_id ON space_assignments(official_id)");
+};
+var makeDepartmentAllocationDepartmentOptional = async () => {
+  if (db.dialect === "postgres") {
+    await db.exec("ALTER TABLE department_allocations ALTER COLUMN department_id DROP NOT NULL");
+    return;
+  }
+  const columns = await db.prepare("PRAGMA table_info(department_allocations)").all();
+  const departmentColumn = columns.find((column) => column.name === "department_id");
+  if (!departmentColumn?.notnull) return;
+  await db.transaction(async (transactionDb) => {
+    await transactionDb.exec(`
+      CREATE TABLE department_allocations_next (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        academic_calendar_id INTEGER,
+        school_id INTEGER NOT NULL,
+        department_id INTEGER,
+        room_id INTEGER NOT NULL,
+        semester TEXT,
+        room_type TEXT,
+        capacity INTEGER,
+        mapping_mode TEXT DEFAULT 'Shared',
+        priority_level INTEGER,
+        start_date DATE,
+        end_date DATE,
+        status TEXT DEFAULT 'Active',
+        FOREIGN KEY(academic_calendar_id) REFERENCES academic_calendars(id),
+        FOREIGN KEY(school_id) REFERENCES schools(id),
+        FOREIGN KEY(department_id) REFERENCES departments(id),
+        FOREIGN KEY(room_id) REFERENCES rooms(id)
+      );
+      INSERT INTO department_allocations_next (
+        id, academic_calendar_id, school_id, department_id, room_id, semester,
+        room_type, capacity, mapping_mode, priority_level, start_date, end_date, status
+      ) SELECT
+        id, academic_calendar_id, school_id, department_id, room_id, semester,
+        room_type, capacity, COALESCE(mapping_mode, 'Shared'), priority_level, start_date, end_date, status
+      FROM department_allocations;
+      DROP TABLE department_allocations;
+      ALTER TABLE department_allocations_next RENAME TO department_allocations;
+    `);
+  });
+  await db.exec("CREATE INDEX IF NOT EXISTS idx_department_allocations_room_id ON department_allocations(room_id)");
+  await db.exec("CREATE INDEX IF NOT EXISTS idx_department_allocations_department_id ON department_allocations(department_id)");
+};
+var migrateLegacyUserOfficials = async () => {
+  await db.prepare(`
+    INSERT OR IGNORE INTO officials (full_name, employee_id, email, linked_user_id, status, remarks)
+    SELECT DISTINCT
+      COALESCE(NULLIF(TRIM(u.full_name), ''), NULLIF(TRIM(u.email), ''), 'Unnamed official'),
+      u.employee_id,
+      u.email,
+      u.id,
+      'Active',
+      'Created automatically from an existing user-linked assignment.'
+    FROM users u
+    WHERE EXISTS (SELECT 1 FROM official_responsibility_assignments pra WHERE pra.user_id = u.id)
+       OR EXISTS (SELECT 1 FROM space_assignments sa WHERE sa.official_user_id = u.id)
+  `).run();
+  await db.prepare(`
+    UPDATE official_responsibility_assignments
+    SET official_id = (SELECT id FROM officials WHERE linked_user_id = official_responsibility_assignments.user_id)
+    WHERE official_id IS NULL AND user_id IS NOT NULL
+  `).run();
+  await db.prepare(`
+    UPDATE space_assignments
+    SET official_id = (SELECT id FROM officials WHERE linked_user_id = space_assignments.official_user_id)
+    WHERE official_id IS NULL AND official_user_id IS NOT NULL
+  `).run();
+  const hodDesignation = await db.prepare(`
+    SELECT id FROM personnel_designations
+    WHERE LOWER(REPLACE(TRIM(designation_name), '.', '')) IN ('hod', 'head of department')
+      AND status = 'Active'
+    LIMIT 1
+  `).get();
+  if (!hodDesignation) return;
+  const legacyHodUsers = await db.prepare(`
+    SELECT id, full_name, employee_id, email, school, department
+    FROM users
+    WHERE LOWER(REPLACE(TRIM(role), '.', '')) IN ('hod', 'head of department')
+  `).all();
+  for (const legacyHod of legacyHodUsers) {
+    let official = await db.prepare(`
+      SELECT id, linked_user_id, remarks
+      FROM officials
+      WHERE (
+        (? <> '' AND LOWER(TRIM(COALESCE(employee_id, ''))) = LOWER(TRIM(?)))
+        OR (? <> '' AND LOWER(TRIM(COALESCE(email, ''))) = LOWER(TRIM(?)))
+      )
+        AND (linked_user_id IS NULL OR linked_user_id = ?)
+      ORDER BY CASE WHEN COALESCE(remarks, '') LIKE 'Created automatically from an existing HOD user.%' THEN 1 ELSE 0 END, id ASC
+      LIMIT 1
+    `).get(
+      legacyHod.employee_id || "",
+      legacyHod.employee_id || "",
+      legacyHod.email || "",
+      legacyHod.email || "",
+      legacyHod.id
+    );
+    const generatedDuplicate = await db.prepare(`
+      SELECT id FROM officials
+      WHERE linked_user_id = ?
+        AND COALESCE(remarks, '') LIKE 'Created automatically from an existing HOD user.%'
+      LIMIT 1
+    `).get(legacyHod.id);
+    if (!official) {
+      await db.prepare(`
+        INSERT INTO officials (full_name, employee_id, email, linked_user_id, status, remarks)
+        VALUES (?, ?, ?, ?, 'Active', 'Created automatically from an existing HOD user.')
+      `).run(
+        legacyHod.full_name || legacyHod.email || "Unnamed official",
+        legacyHod.employee_id || null,
+        legacyHod.email || null,
+        legacyHod.id
+      );
+      official = await db.prepare("SELECT id, linked_user_id, remarks FROM officials WHERE linked_user_id = ?").get(legacyHod.id);
+    }
+    if (generatedDuplicate && official && Number(generatedDuplicate.id) !== Number(official.id)) {
+      await db.prepare("UPDATE official_responsibility_assignments SET official_id = ? WHERE official_id = ?").run(official.id, generatedDuplicate.id);
+      await db.prepare("UPDATE space_assignments SET official_id = ? WHERE official_id = ?").run(official.id, generatedDuplicate.id);
+      await db.prepare("DELETE FROM officials WHERE id = ?").run(generatedDuplicate.id);
+    }
+    if (official && !official.linked_user_id) {
+      await db.prepare("UPDATE officials SET linked_user_id = ? WHERE id = ?").run(legacyHod.id, official.id);
+    }
+    const department = await db.prepare(`
+      SELECT id, school_id, name FROM departments
+      WHERE id = (SELECT department_id FROM user_department_assignments WHERE user_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1)
+         OR LOWER(TRIM(name)) = LOWER(TRIM(?))
+      ORDER BY CASE WHEN id = (SELECT department_id FROM user_department_assignments WHERE user_id = ? ORDER BY is_primary DESC, id ASC LIMIT 1) THEN 0 ELSE 1 END
+      LIMIT 1
+    `).get(legacyHod.id, legacyHod.department || "", legacyHod.id);
+    if (!official || !department?.school_id) continue;
+    const existingAssignment = await db.prepare(`
+      SELECT id FROM official_responsibility_assignments
+      WHERE assignment_kind = 'HOD' AND official_id = ? AND department_id = ?
+      LIMIT 1
+    `).get(official.id, department.id);
+    if (existingAssignment) continue;
+    await db.prepare(`
+      INSERT INTO official_responsibility_assignments (
+        assignment_kind, user_id, official_id, designation_id, responsibility_title,
+        scope_type, scope_name, school_id, department_id, status, remarks
+      ) VALUES ('HOD', NULL, ?, ?, 'HOD', 'Department', ?, ?, ?, 'Active', ?)
+    `).run(
+      official.id,
+      hodDesignation.id,
+      department.name,
+      department.school_id,
+      department.id,
+      "Migrated from the previous HOD user-management workflow."
+    );
+  }
+};
+await makeOfficialResponsibilitiesIndependentOfLogin();
+await makeDepartmentAllocationDepartmentOptional();
+await migrateLegacyUserOfficials();
 var normalizeStatusValue = (value) => value?.toString().trim().toLowerCase() || "";
 var getCurrentScopedDate = () => getCampusDateTimeParts().date || (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
 var isAssignmentActive = (assignment, today = getCurrentScopedDate()) => {
@@ -1288,11 +1528,11 @@ var isCustomRole = async (role, activeOnly = false) => {
 };
 var canManageRoleCatalog = (role) => isAdminRole(role);
 var canManageRoomClassificationCatalog = (role) => isAdminRole(role);
-var canManageDesignationCatalog = (role) => isAdminRole(role);
-var canManageOfficialResponsibilities = (role) => isAdminRole(role);
+var canManageDesignationCatalog = (role) => isAdminRole(role) || normalizeRoleLabel(role) === "Dean (P&M)";
+var canManageOfficialResponsibilities = (role) => isAdminRole(role) || normalizeRoleLabel(role) === "Dean (P&M)";
 var ROOM_CATALOG_TABLES = /* @__PURE__ */ new Set(["room_usage_categories", "room_type_catalog", "room_type_usage_mappings"]);
 var DESIGNATION_CATALOG_TABLES = /* @__PURE__ */ new Set(["functional_categories", "personnel_designations", "designation_category_mappings"]);
-var OFFICIAL_RESPONSIBILITY_TABLES = /* @__PURE__ */ new Set(["official_responsibility_assignments"]);
+var OFFICIAL_RESPONSIBILITY_TABLES = /* @__PURE__ */ new Set(["officials", "official_responsibility_assignments"]);
 var isHodDesignationName = (value) => {
   const normalized = value?.toString().trim().toLowerCase().replace(/\./g, "") || "";
   return normalized === "hod" || normalized === "head of department";
@@ -1307,6 +1547,42 @@ var assertNotHodOfficialResponsibility = async (payload) => {
   if (isHodDesignationName(designation.designation_name)) {
     throw new Error("Use HOD Management for Head of Department assignments so department approvals and allocations remain accurate.");
   }
+};
+var assertHodResponsibility = async (payload) => {
+  const designationId = Number(payload?.designation_id);
+  if (!Number.isInteger(designationId) || designationId <= 0) {
+    throw new Error("Select the active HOD designation.");
+  }
+  const designation = await db.prepare("SELECT designation_name, status FROM personnel_designations WHERE id = ?").get(designationId);
+  if (!designation || designation.status !== "Active" || !isHodDesignationName(designation.designation_name)) {
+    throw new Error("HOD Management requires the active HOD designation from Designation Catalog.");
+  }
+  if (!payload?.official_id || !payload?.school_id || !payload?.department_id) {
+    throw new Error("Select an Official, School, and Department for the HOD assignment.");
+  }
+  const department = await db.prepare("SELECT school_id FROM departments WHERE id = ?").get(payload.department_id);
+  if (!department || Number(department.school_id) !== Number(payload.school_id)) {
+    throw new Error("The selected Department does not belong to the selected School.");
+  }
+  payload.assignment_kind = "HOD";
+  payload.scope_type = "Department";
+  payload.scope_name = payload.scope_name || "";
+};
+var normalizeOfficialResponsibilityPayload = async (payload) => {
+  const next = { ...payload || {} };
+  if (!next.official_id && next.user_id) {
+    const linkedOfficial = await db.prepare("SELECT id FROM officials WHERE linked_user_id = ?").get(next.user_id);
+    if (linkedOfficial) next.official_id = linkedOfficial.id;
+  }
+  if (!next.official_id) {
+    throw new Error("Select an Official Directory record for this responsibility.");
+  }
+  const official = await db.prepare("SELECT id FROM officials WHERE id = ?").get(next.official_id);
+  if (!official) {
+    throw new Error("The selected official was not found in Official Directory.");
+  }
+  next.user_id = null;
+  return next;
 };
 var canActorManageExistingUser = async (actor, targetUser) => {
   const policy = getUserManagementPolicy(actor);
@@ -1933,12 +2209,53 @@ var deriveAcademicRoomAllocationStatus = (startDate, endDate, requestedStatus) =
   if (startDate && startDate > today) return "Planned";
   return "Active";
 };
+var DEPARTMENT_MAPPING_MODES = /* @__PURE__ */ new Set(["Exclusive", "Shared", "Priority", "Temporary", "Common School Resource"]);
+var normalizeDepartmentMappingFields = (payload) => {
+  const nextPayload = { ...payload };
+  const requestedMode = nextPayload.mapping_mode?.toString().trim() || "Shared";
+  if (!DEPARTMENT_MAPPING_MODES.has(requestedMode)) {
+    throw new Error("Mapping Mode must be Exclusive, Shared, Priority, Temporary, or Common School Resource.");
+  }
+  nextPayload.mapping_mode = requestedMode;
+  if (requestedMode === "Common School Resource") {
+    nextPayload.department_id = null;
+  } else if (!Number(nextPayload.department_id || 0)) {
+    throw new Error("Select a Department unless Mapping Mode is Common School Resource.");
+  }
+  if (requestedMode === "Priority") {
+    const priorityLevel = Number(nextPayload.priority_level);
+    if (!Number.isInteger(priorityLevel) || priorityLevel < 1) {
+      throw new Error("Priority Level must be a whole number of 1 or greater for a Priority mapping.");
+    }
+    nextPayload.priority_level = priorityLevel;
+  } else {
+    nextPayload.priority_level = null;
+  }
+  if (requestedMode === "Temporary") {
+    const startDate = normalizeIsoDate(nextPayload.start_date);
+    const endDate = normalizeIsoDate(nextPayload.end_date);
+    if (!startDate || !endDate) {
+      throw new Error("Temporary room mappings require both Start Date and End Date.");
+    }
+    if (startDate > endDate) throw new Error("Temporary mapping End Date cannot be before Start Date.");
+    nextPayload.start_date = startDate;
+    nextPayload.end_date = endDate;
+    nextPayload.status = deriveAcademicRoomAllocationStatus(startDate, endDate, nextPayload.status);
+  }
+  return nextPayload;
+};
 var normalizeAcademicRoomAllocationPayload = async (tableName, payload) => {
   const nextPayload = { ...payload };
+  const isTemporaryDepartmentMapping = tableName === "department_allocations" && nextPayload.mapping_mode === "Temporary";
+  const requestedStartDate = normalizeIsoDate(nextPayload.start_date);
+  const requestedEndDate = normalizeIsoDate(nextPayload.end_date);
   const calendarId = Number(nextPayload.academic_calendar_id || 0) || null;
   if (!calendarId) {
+    if (tableName === "department_allocations" && nextPayload.mapping_mode !== "Common School Resource") {
+      throw new Error("A department room mapping must use that department's academic calendar. Select the department calendar before saving.");
+    }
     nextPayload.academic_calendar_id = null;
-    return nextPayload;
+    return tableName === "department_allocations" ? normalizeDepartmentMappingFields(nextPayload) : nextPayload;
   }
   const calendar = await db.prepare(`
     SELECT id, school_id, department_id, semester, start_date, end_date
@@ -1955,10 +2272,23 @@ var normalizeAcademicRoomAllocationPayload = async (tableName, payload) => {
   nextPayload.school_id = calendar.school_id;
   if (tableName === "department_allocations") nextPayload.department_id = calendar.department_id;
   nextPayload.semester = calendar.semester || nextPayload.semester || null;
-  nextPayload.start_date = normalizeIsoDate(calendar.start_date);
-  nextPayload.end_date = normalizeIsoDate(calendar.end_date);
+  const calendarStartDate = normalizeIsoDate(calendar.start_date);
+  const calendarEndDate = normalizeIsoDate(calendar.end_date);
+  if (isTemporaryDepartmentMapping) {
+    if (!requestedStartDate || !requestedEndDate) {
+      throw new Error("Temporary room mappings require both Start Date and End Date.");
+    }
+    if (requestedStartDate < calendarStartDate || requestedEndDate > calendarEndDate) {
+      throw new Error("Temporary mapping dates must fall within the selected academic calendar.");
+    }
+    nextPayload.start_date = requestedStartDate;
+    nextPayload.end_date = requestedEndDate;
+  } else {
+    nextPayload.start_date = calendarStartDate;
+    nextPayload.end_date = calendarEndDate;
+  }
   nextPayload.status = deriveAcademicRoomAllocationStatus(nextPayload.start_date, nextPayload.end_date, nextPayload.status);
-  return nextPayload;
+  return tableName === "department_allocations" ? normalizeDepartmentMappingFields(nextPayload) : nextPayload;
 };
 var normalizeTimingProfileWorkingDays = (value) => {
   const normalized = value?.toString().trim() || "";
@@ -2220,13 +2550,24 @@ var normalizeBatchRoomAllocationPayload = async (payload) => {
   if (departmentAllocationError) {
     throw new Error(departmentAllocationError);
   }
+  const sourceMapping = await getDepartmentAllocationLink(
+    nextPayload.room_id,
+    nextPayload.department_id,
+    nextPayload.semester,
+    void 0,
+    nextPayload.academic_calendar_id
+  );
+  const sourceMappingMode = sourceMapping?.mapping_mode?.toString().trim() || "Shared";
+  nextPayload.source_mapping_mode = sourceMappingMode;
+  nextPayload.mapping_priority = sourceMappingMode === "Priority" ? Number(sourceMapping?.priority_level) || null : null;
+  if (sourceMappingMode === "Exclusive") nextPayload.allocation_mode = "Exclusive";
   return nextPayload;
 };
 var getBatchAllocationOverlapError = async (allocation, excludeId, existingRows) => {
   if (!allocation?.room_id || !allocation?.start_date || !allocation?.end_date) return null;
   const room = await db.prepare("SELECT room_number FROM rooms WHERE id = ?").get(allocation.room_id);
   const existingAllocations = Array.isArray(existingRows) ? existingRows.filter((existing) => idsEqual(existing?.room_id, allocation.room_id) && (!excludeId || !idsEqual(existing?.id, excludeId))) : await db.prepare(`
-      SELECT id, department_id, program, batch, academic_year, year_of_study, semester, start_date, end_date, status, allocation_mode
+      SELECT id, department_id, program, batch, academic_year, year_of_study, semester, start_date, end_date, status, allocation_mode, source_mapping_mode, mapping_priority
       FROM batch_room_allocations
       WHERE room_id = ?
       ${excludeId ? "AND id != ?" : ""}
@@ -2239,10 +2580,13 @@ var getBatchAllocationOverlapError = async (allocation, excludeId, existingRows)
     if (!overlaps) return false;
     const existingMode = (existing.allocation_mode || "Shared").toString().trim().toLowerCase();
     const nextMode = (allocation.allocation_mode || "Shared").toString().trim().toLowerCase();
-    return existingMode !== "shared" || nextMode !== "shared";
+    if (existingMode !== "shared" || nextMode !== "shared") return true;
+    const existingPriority = (existing.source_mapping_mode || "").toString().trim() === "Priority" ? Number(existing.mapping_priority) || Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
+    const nextPriority = (allocation.source_mapping_mode || "").toString().trim() === "Priority" ? Number(allocation.mapping_priority) || Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
+    return existingPriority <= nextPriority && (existingPriority !== Number.MAX_SAFE_INTEGER || nextPriority !== Number.MAX_SAFE_INTEGER);
   });
   if (!conflictingAllocation) return null;
-  return `Room ${room?.room_number || allocation.room_id} already has an overlapping Exclusive batch allocation. Shared allocations can overlap across batches or departments, but any overlap involving Exclusive is blocked.`;
+  return `Room ${room?.room_number || allocation.room_id} already has an overlapping Exclusive or higher-priority batch allocation for the selected dates.`;
 };
 var syncBatchAllocationStatuses = async () => {
   const allocations = await db.prepare("SELECT id, start_date, end_date, status FROM batch_room_allocations").all();
@@ -2353,6 +2697,8 @@ var getDepartmentAllocationLink = async (roomId, departmentId, semester, context
   const numericRoomId = Number(roomId || 0) || null;
   const numericDepartmentId = Number(departmentId || 0) || null;
   if (!numericRoomId || !numericDepartmentId) return null;
+  const department = await db.prepare("SELECT school_id FROM departments WHERE id = ?").get(numericDepartmentId);
+  if (!department?.school_id) return null;
   const normalizedSemester = normalizeSemesterKey(semester);
   const normalizedCalendarId = Number(academicCalendarId || 0) || "";
   const cacheKey = [numericRoomId, numericDepartmentId, normalizedSemester || "", normalizedCalendarId].join("|");
@@ -2360,11 +2706,16 @@ var getDepartmentAllocationLink = async (roomId, departmentId, semester, context
     return context.departmentAllocationLinksByContext.get(cacheKey) || null;
   }
   const matches = await db.prepare(`
-    SELECT id, room_id, department_id, school_id, semester, academic_calendar_id, status
+    SELECT id, room_id, department_id, school_id, semester, academic_calendar_id, status, mapping_mode, priority_level
     FROM department_allocations
-    WHERE room_id = ? AND department_id = ? AND COALESCE(status, 'Active') != 'Released'
+    WHERE room_id = ?
+      AND COALESCE(status, 'Active') NOT IN ('Released', 'Completed')
+      AND (
+        department_id = ?
+        OR (department_id IS NULL AND school_id = ? AND COALESCE(mapping_mode, 'Shared') = 'Common School Resource')
+      )
     ORDER BY id DESC
-  `).all(numericRoomId, numericDepartmentId);
+  `).all(numericRoomId, numericDepartmentId, department.school_id);
   if (matches.length === 0) return null;
   const semesterMatches = !normalizedSemester ? matches : matches.filter((match) => normalizeSemesterKey(match.semester) === normalizedSemester);
   const matchedAllocation = normalizedCalendarId ? semesterMatches.find((match) => idsEqual(match.academic_calendar_id, normalizedCalendarId)) || semesterMatches.find((match) => !match.academic_calendar_id) || null : semesterMatches[0] || null;
@@ -2399,7 +2750,7 @@ var getHodRoomAllocationLink = async (roomId, hodUserId, semester, academicCalen
   const matches = await db.prepare(`
     SELECT id, semester, academic_calendar_id, status
     FROM hod_room_allocations
-    WHERE room_id = ? AND hod_user_id = ? AND COALESCE(status, 'Active') != 'Released'
+    WHERE room_id = ? AND hod_user_id = ? AND COALESCE(status, 'Active') NOT IN ('Released', 'Completed')
     ORDER BY id DESC
   `).all(numericRoomId, numericHodUserId);
   const normalizedSemester = normalizeSemesterKey(semester);
@@ -2417,6 +2768,26 @@ var getHodRoomAllocationLinkError = async (roomId, hodUserId, semester, academic
   const hodLabel = hodUser?.full_name || hodUser?.employee_id || "the selected HOD";
   const semesterLabel = normalizeSemesterKey(semester) ? ` for ${semester}` : "";
   return `Room ${room?.room_number || roomId} is not allocated to ${hodLabel}${semesterLabel} in HOD Room Allocation. Allocate the room to this HOD first.`;
+};
+var getSchoolHodRoomPoolError = async (roomId, schoolId, semester) => {
+  const numericRoomId = Number(roomId || 0) || null;
+  const numericSchoolId = Number(schoolId || 0) || null;
+  if (!numericRoomId || !numericSchoolId) return "Please select both school and room.";
+  const matches = await db.prepare(`
+    SELECT id, semester
+    FROM hod_room_allocations
+    WHERE room_id = ? AND school_id = ? AND COALESCE(status, 'Active') NOT IN ('Released', 'Completed')
+    ORDER BY id DESC
+  `).all(numericRoomId, numericSchoolId);
+  const normalizedSemester = normalizeSemesterKey(semester);
+  const isAllocated = !normalizedSemester ? matches.length > 0 : matches.some((match) => normalizeSemesterKey(match?.semester) === normalizedSemester);
+  if (isAllocated) return null;
+  const [room, school] = await Promise.all([
+    db.prepare("SELECT room_number FROM rooms WHERE id = ?").get(numericRoomId),
+    db.prepare("SELECT name FROM schools WHERE id = ?").get(numericSchoolId)
+  ]);
+  const semesterLabel = normalizedSemester ? ` for ${semester}` : "";
+  return `Room ${room?.room_number || roomId} is not available in the HOD Room Allocation pool for ${school?.name || "the selected school"}${semesterLabel}. Allocate it to that school's HOD pool first.`;
 };
 var countDependentBatchRoomAllocations = async (roomId, departmentId, semester) => {
   const numericRoomId = Number(roomId || 0) || null;
@@ -3070,6 +3441,30 @@ var normalizeUserPayload = async (payload, existingItem) => {
   }
   return nextPayload;
 };
+var normalizeRequestedOfficialId = (value) => {
+  const text = value?.toString().trim();
+  if (!text) return null;
+  const id = Number(text);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error("Select a valid Official Directory record.");
+  }
+  return id;
+};
+var syncUserOfficialLink = async (database, userId, officialId) => {
+  if (officialId !== null) {
+    const selectedOfficial = await database.prepare("SELECT id, linked_user_id FROM officials WHERE id = ?").get(officialId);
+    if (!selectedOfficial) {
+      throw new Error("The selected Official Directory record no longer exists. Refresh and select it again.");
+    }
+    if (selectedOfficial.linked_user_id && !idsEqual(selectedOfficial.linked_user_id, userId)) {
+      throw new Error("The selected Official Directory record is already linked to another user. Edit that existing user instead, or correct the link in Official Directory first.");
+    }
+  }
+  await database.prepare("UPDATE officials SET linked_user_id = NULL WHERE linked_user_id = ? AND (? IS NULL OR id <> ?)").run(userId, officialId, officialId);
+  if (officialId !== null) {
+    await database.prepare("UPDATE officials SET linked_user_id = ? WHERE id = ?").run(userId, officialId);
+  }
+};
 var backfillNotificationsIfEmpty = async () => {
   await ensureNotificationsTable();
   await ensureNotificationReadsTable();
@@ -3187,7 +3582,7 @@ app.use((req, res, next) => {
   next();
 });
 app.use((_req, res, next) => {
-  if (dbInitializationError) {
+  if (dbInitializationError && !db) {
     return res.status(503).json({ error: "Service unavailable: database could not be initialized." });
   }
   next();
@@ -3202,7 +3597,10 @@ var getAuthSessionCookieOptions = () => ({
   ...getAuthCookieOptions(),
   maxAge: AUTH_COOKIE_MAX_AGE_MS
 });
-var createAuthToken = (sessionUser) => jwt.sign(sessionUser, JWT_SECRET, { expiresIn: AUTH_TOKEN_EXPIRY });
+var createAuthToken = (sessionUser) => {
+  const { exp: _exp, iat: _iat, nbf: _nbf, ...payload } = sessionUser || {};
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: AUTH_TOKEN_EXPIRY });
+};
 var getTokenCandidates = (req) => {
   const candidates = /* @__PURE__ */ new Set();
   const parsedToken = req.cookies?.token?.toString?.().trim();
@@ -3890,10 +4288,10 @@ app.post("/api/notifications/read-all", authenticate, async (req, res) => {
   }
 });
 app.post("/api/auth/forgot-password", (req, res) => {
-  res.status(403).json({ error: "Password reset is handled by the Admin or Master Admin." });
+  res.status(403).json({ error: "Password reset is handled by an Administrator or Master Admin." });
 });
 app.post("/api/auth/reset-password", (req, res) => {
-  res.status(403).json({ error: "Password reset is handled by the Admin or Master Admin." });
+  res.status(403).json({ error: "Password reset is handled by an Administrator or Master Admin." });
 });
 app.post("/api/auth/change-password", authenticate, async (req, res) => {
   try {
@@ -3910,6 +4308,89 @@ app.post("/api/auth/change-password", authenticate, async (req, res) => {
     res.json({ user: sessionUser });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+app.post("/api/users/:id/reset-password", authenticate, async (req, res) => {
+  try {
+    if (!["Administrator", "Master Admin"].includes(normalizeRoleLabel(req.user?.role))) {
+      return res.status(403).json({ error: "Only an Administrator or Master Admin can reset user passwords." });
+    }
+    const temporaryPassword = req.body?.password?.toString().trim() || "";
+    if (temporaryPassword.length < 8) {
+      return res.status(400).json({ error: "Temporary password must be at least 8 characters." });
+    }
+    const targetUser = await db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
+    if (!targetUser) {
+      return res.status(404).json({ error: "User not found." });
+    }
+    const hashedPassword = bcrypt.hashSync(temporaryPassword, 10);
+    await db.prepare("UPDATE users SET password = ?, force_password_change = 1 WHERE id = ?").run(hashedPassword, targetUser.id);
+    bustServerCache("users");
+    res.json({
+      id: targetUser.id,
+      full_name: targetUser.full_name,
+      email: targetUser.email,
+      force_password_change: true
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message || "Unable to reset the password." });
+  }
+});
+app.post("/api/users/:id/create-official-record", authenticate, async (req, res) => {
+  try {
+    if (!isAdminRole(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can create or link Official Directory records from users." });
+    }
+    const targetUser = await db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
+    if (!targetUser) {
+      return res.status(404).json({ error: "User not found." });
+    }
+    const alreadyLinked = await db.prepare("SELECT * FROM officials WHERE linked_user_id = ?").get(targetUser.id);
+    if (alreadyLinked) {
+      return res.json({ action: "already-linked", official: alreadyLinked });
+    }
+    const identityMatches = await db.prepare(`
+      SELECT * FROM officials
+      WHERE (employee_id IS NOT NULL AND employee_id <> '' AND employee_id = ?)
+         OR (email IS NOT NULL AND email <> '' AND LOWER(email) = LOWER(?))
+    `).all(targetUser.employee_id || "", targetUser.email || "");
+    const matchingOfficials = identityMatches.filter(
+      (official2, index, items) => items.findIndex((item) => item.id === official2.id) === index
+    );
+    if (matchingOfficials.length > 1) {
+      return res.status(409).json({
+        error: "More than one Official Directory record matches this user's employee ID or email. Resolve the duplicate official records before linking this user."
+      });
+    }
+    let official;
+    let action;
+    if (matchingOfficials.length === 1) {
+      official = matchingOfficials[0];
+      if (official.linked_user_id && Number(official.linked_user_id) !== Number(targetUser.id)) {
+        return res.status(409).json({ error: "The matching Official Directory record is already linked to another user." });
+      }
+      await db.prepare("UPDATE officials SET linked_user_id = ? WHERE id = ?").run(targetUser.id, official.id);
+      official = await db.prepare("SELECT * FROM officials WHERE id = ?").get(official.id);
+      action = "linked";
+    } else {
+      const result = await db.prepare(`
+        INSERT INTO officials (full_name, employee_id, email, linked_user_id, status, remarks)
+        VALUES (?, ?, ?, ?, 'Active', ?)
+      `).run(
+        targetUser.full_name?.toString().trim() || targetUser.email,
+        targetUser.employee_id?.toString().trim() || null,
+        targetUser.email?.toString().trim() || null,
+        targetUser.id,
+        "Created from User Management; identity linked to the application account."
+      );
+      official = await db.prepare("SELECT * FROM officials WHERE id = ?").get(result.lastInsertRowid);
+      action = "created";
+    }
+    bustServerCache("officials");
+    bustServerCache("users");
+    res.status(action === "created" ? 201 : 200).json({ action, official });
+  } catch (err) {
+    res.status(500).json({ error: err.message || "Unable to create or link the Official Directory record." });
   }
 });
 var duplicateRules = {
@@ -4539,6 +5020,8 @@ var checkDuplicateRecord = async (tableName, data, excludeId) => {
 var BULK_IMPORT_SUPPORTED_TABLES = /* @__PURE__ */ new Set([
   "faculties",
   "users",
+  "officials",
+  "custom_roles",
   "campuses",
   "buildings",
   "blocks",
@@ -4725,7 +5208,12 @@ var normalizeBulkImportPayload = async (tableName, payload, existingItem, contex
   let nextPayload = { ...payload || {} };
   if (tableName === "users") {
     if (existingItem && !nextPayload.password) delete nextPayload.password;
-    if (!existingItem && !nextPayload.password) nextPayload.password = "Welcome123";
+    if (!existingItem && !nextPayload.password) {
+      throw new Error("A unique temporary password is required when creating a user.");
+    }
+    if (nextPayload.password && nextPayload.password.toString().trim().length < 8) {
+      throw new Error("Password / Admin Reset must contain at least 8 characters.");
+    }
     if (nextPayload.password) nextPayload.force_password_change = 1;
     nextPayload = await normalizeUserPayload(nextPayload, existingItem);
   }
@@ -4777,6 +5265,10 @@ var validateBulkImportPayload = async (tableName, payload, existingItem, context
     if (!room) throw new Error("Please select a valid room.");
     const bookableError = await getBookableRoomError(nextRecord.room_id, context);
     if (bookableError) throw new Error(bookableError);
+    if (nextRecord.mapping_mode !== "Common School Resource") {
+      const hodPoolError = await getSchoolHodRoomPoolError(nextRecord.room_id, nextRecord.school_id, nextRecord.semester);
+      if (hodPoolError) throw new Error(hodPoolError);
+    }
     if ((parseInt(nextRecord.capacity, 10) || 0) > room.capacity) {
       throw new Error(`Room ${room.room_number} capacity is ${room.capacity}, but required capacity is ${nextRecord.capacity}.`);
     }
@@ -5389,31 +5881,42 @@ var normalizeSpaceAssignmentPayload = async (payload) => {
     throw new Error("Select Building, Block, Floor, or Room as the assignment scope.");
   }
   if (assigneeType === "Official") {
-    if (!next.official_user_id) throw new Error("Select the official receiving this space assignment.");
-    const official = await db.prepare("SELECT id, role, designation FROM users WHERE id = ?").get(next.official_user_id);
+    if (!next.official_id && next.official_user_id) {
+      const legacyOfficial = await db.prepare("SELECT id FROM officials WHERE linked_user_id = ?").get(next.official_user_id);
+      if (legacyOfficial) next.official_id = legacyOfficial.id;
+    }
+    if (!next.official_id) throw new Error("Select the official receiving this space assignment.");
+    const official = await db.prepare(`
+      SELECT o.id, o.linked_user_id, u.role, u.designation
+      FROM officials o
+      LEFT JOIN users u ON u.id = o.linked_user_id
+      WHERE o.id = ?
+    `).get(next.official_id);
     if (!official) throw new Error("Please select a valid official.");
     const today = getCurrentScopedDate();
     const activeResponsibilities = await db.prepare(`
       SELECT pra.id
       FROM official_responsibility_assignments pra
       INNER JOIN personnel_designations pd ON pd.id = pra.designation_id
-      WHERE pra.user_id = ?
+      WHERE pra.official_id = ?
         AND LOWER(COALESCE(pra.status, '')) = 'active'
         AND (pra.effective_from IS NULL OR pra.effective_from = '' OR pra.effective_from <= ?)
         AND (pra.effective_to IS NULL OR pra.effective_to = '' OR pra.effective_to >= ?)
         AND LOWER(COALESCE(pd.status, '')) = 'active'
       LIMIT 1
-    `).get(next.official_user_id, today, today);
+    `).get(next.official_id, today, today);
     const isHodOfficial = normalizeRoleLabel(official.role) === "hod" || isHodDesignationName(official.designation);
     if (!activeResponsibilities && !isHodOfficial) {
       throw new Error("Assign an active Leadership or Department Responsibility to this official before assigning space.");
     }
     next.department_id = null;
+    next.official_user_id = null;
   } else {
     if (!next.department_id) throw new Error("Select the department receiving this space assignment.");
     const department = await db.prepare("SELECT id FROM departments WHERE id = ?").get(next.department_id);
     if (!department) throw new Error("Please select a valid department.");
     next.official_user_id = null;
+    next.official_id = null;
   }
   let building = null;
   let block = null;
@@ -6444,6 +6947,12 @@ var createCrudRoutes = (tableName, idField = "id") => {
     if (tableName === "users" && !isAdminRole(req.user?.role)) {
       return res.status(403).json({ error: "Only Admin or Master Admin can manage users and passwords." });
     }
+    if (tableName === "officials" && !canManageOfficialResponsibilities(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can import Official Directory records." });
+    }
+    if (tableName === "custom_roles" && !canManageRoleCatalog(req.user?.role)) {
+      return res.status(403).json({ error: "Only Admin or Master Admin can manage the role catalog." });
+    }
     if (tableName === "hod_room_allocations" && !canManageHodRoomAllocations(req.user?.role)) {
       return res.status(403).json({ error: "You do not have permission to import HOD room allocations." });
     }
@@ -6456,6 +6965,7 @@ var createCrudRoutes = (tableName, idField = "id") => {
         const records = await transactionDb.prepare(`SELECT * FROM ${tableName}`).all();
         const importContext = createBulkImportContext(tableName, records);
         const scopedPersistBulkImportRecord = async (payload, existingItem, context) => {
+          const providedUserPassword = tableName === "users" ? payload?.password?.toString().trim() || "" : "";
           const normalizedPayload = await normalizeBulkImportPayload(
             tableName,
             payload,
@@ -6484,6 +6994,9 @@ var createCrudRoutes = (tableName, idField = "id") => {
             delete normalizedPayload.assigned_department_ids;
             delete normalizedPayload.primary_department_id;
             delete normalizedPayload.primary_department;
+            if (!providedUserPassword && existingItem?.id) {
+              delete normalizedPayload.password;
+            }
           }
           await validateBulkImportPayload(tableName, normalizedPayload, existingItem, context);
           const fields = Object.keys(normalizedPayload);
@@ -6574,15 +7087,25 @@ var createCrudRoutes = (tableName, idField = "id") => {
     }
     if (tableName === "official_responsibility_assignments") {
       try {
-        await assertNotHodOfficialResponsibility(req.body);
+        req.body = await normalizeOfficialResponsibilityPayload(req.body);
+        if (req.body.assignment_kind === "HOD") {
+          await assertHodResponsibility(req.body);
+        } else {
+          await assertNotHodOfficialResponsibility(req.body);
+        }
       } catch (error) {
         return res.status(400).json({ error: error.message });
       }
     }
-    if (tableName === "users" && !req.body.password) {
-      req.body.password = "Welcome123";
+    const requestedUserPassword = tableName === "users" ? req.body.password?.toString().trim() || "" : "";
+    if (tableName === "users" && !requestedUserPassword) {
+      return res.status(400).json({ error: "A unique temporary password is required when creating a user." });
     }
-    if (tableName === "users" && req.body.password) {
+    if (tableName === "users" && requestedUserPassword.length < 8) {
+      return res.status(400).json({ error: "Password / Admin Reset must contain at least 8 characters." });
+    }
+    if (tableName === "users" && requestedUserPassword) {
+      req.body.password = requestedUserPassword;
       req.body.force_password_change = 1;
     }
     if (tableName === "bookings") {
@@ -6603,7 +7126,12 @@ var createCrudRoutes = (tableName, idField = "id") => {
       primary_department: req.body.primary_department,
       department: req.body.department
     } : null;
+    let requestedOfficialId = null;
     try {
+      if (tableName === "users") {
+        requestedOfficialId = normalizeRequestedOfficialId(req.body.official_id);
+        delete req.body.official_id;
+      }
       if (tableName === "users") {
         req.body = await normalizeUserPayload(req.body);
         await assertActorCanManageUserPayload(req.user, req.body);
@@ -6682,6 +7210,10 @@ var createCrudRoutes = (tableName, idField = "id") => {
           }
           const hodRoomAllocationError = await getHodRoomAllocationLinkError(req.body.room_id, req.user?.id, req.body.semester, req.body.academic_calendar_id);
           if (hodRoomAllocationError) return res.status(400).json({ error: hodRoomAllocationError });
+        }
+        if (req.body.mapping_mode !== "Common School Resource") {
+          const hodPoolError = await getSchoolHodRoomPoolError(req.body.room_id, req.body.school_id, req.body.semester);
+          if (hodPoolError) return res.status(400).json({ error: hodPoolError });
         }
         const room = await db.prepare("SELECT room_number, capacity, room_type, is_bookable FROM rooms WHERE id = ?").get(req.body.room_id);
         if (!room) return res.status(400).json({ error: "Please select a valid room." });
@@ -6820,7 +7352,11 @@ var createCrudRoutes = (tableName, idField = "id") => {
         }
       }
       const insertPlaceholders = fields.map(() => "?").join(", ");
-      const info = await db.prepare(`INSERT INTO ${tableName} (${fields.join(", ")}) VALUES (${insertPlaceholders})`).run(...values);
+      const info = tableName === "users" ? await db.transaction(async (transactionDb) => {
+        const createdUser = await transactionDb.prepare(`INSERT INTO ${tableName} (${fields.join(", ")}) VALUES (${insertPlaceholders})`).run(...values);
+        await syncUserOfficialLink(transactionDb, createdUser.lastInsertRowid, requestedOfficialId);
+        return createdUser;
+      }) : await db.prepare(`INSERT INTO ${tableName} (${fields.join(", ")}) VALUES (${insertPlaceholders})`).run(...values);
       if (tableName === "users" && userAssignmentPayload) {
         await syncUserSchoolAssignments(info.lastInsertRowid, userAssignmentPayload);
         await syncUserDepartmentAssignments(info.lastInsertRowid, userAssignmentPayload);
@@ -6887,15 +7423,28 @@ var createCrudRoutes = (tableName, idField = "id") => {
     }
     if (tableName === "official_responsibility_assignments") {
       try {
-        await assertNotHodOfficialResponsibility(req.body);
+        req.body = await normalizeOfficialResponsibilityPayload(req.body);
+        if (req.body.assignment_kind === "HOD") {
+          await assertHodResponsibility(req.body);
+        } else {
+          await assertNotHodOfficialResponsibility(req.body);
+        }
       } catch (error) {
         return res.status(400).json({ error: error.message });
       }
     }
-    if (tableName === "users" && !req.body.password) {
+    const requestedUserPassword = tableName === "users" ? req.body.password?.toString().trim() || "" : "";
+    if (tableName === "users" && !requestedUserPassword) {
       delete req.body.password;
     }
-    if (tableName === "users" && req.body.password) {
+    if (tableName === "users" && requestedUserPassword.length > 0 && requestedUserPassword.length < 8) {
+      return res.status(400).json({ error: "Password / Admin Reset must contain at least 8 characters." });
+    }
+    if (tableName === "users" && requestedUserPassword && !["Administrator", "Master Admin"].includes(normalizeRoleLabel(req.user?.role))) {
+      return res.status(403).json({ error: "Only an Administrator or Master Admin can reset user passwords." });
+    }
+    if (tableName === "users" && requestedUserPassword) {
+      req.body.password = requestedUserPassword;
       req.body.force_password_change = 1;
     }
     if (tableName === "bookings") {
@@ -6916,7 +7465,12 @@ var createCrudRoutes = (tableName, idField = "id") => {
     if (tableName === "rooms") {
       req.body = normalizeRoomPayload(req.body);
     }
+    let requestedOfficialId = null;
     try {
+      if (tableName === "users") {
+        requestedOfficialId = normalizeRequestedOfficialId(req.body.official_id);
+        delete req.body.official_id;
+      }
       const existingItem = await db.prepare(`SELECT * FROM ${tableName} WHERE ${idField} = ?`).get(req.params.id);
       if (!existingItem) {
         return res.status(404).json({ error: `${tableName} record not found.` });
@@ -6926,6 +7480,9 @@ var createCrudRoutes = (tableName, idField = "id") => {
           return res.status(403).json({ error: "You can manage only subordinate users allowed for your account." });
         }
         req.body = await normalizeUserPayload(req.body, existingItem);
+        if (!requestedUserPassword) {
+          delete req.body.password;
+        }
         await assertActorCanManageUserPayload(req.user, req.body, existingItem);
         if (userAssignmentPayload) Object.assign(userAssignmentPayload, {
           assigned_schools: req.body.assigned_schools,
@@ -6996,6 +7553,10 @@ var createCrudRoutes = (tableName, idField = "id") => {
           }
           const hodRoomAllocationError = await getHodRoomAllocationLinkError(nextAllocation.room_id, req.user?.id, nextAllocation.semester, nextAllocation.academic_calendar_id);
           if (hodRoomAllocationError) return res.status(400).json({ error: hodRoomAllocationError });
+        }
+        if (nextAllocation.mapping_mode !== "Common School Resource") {
+          const hodPoolError = await getSchoolHodRoomPoolError(nextAllocation.room_id, nextAllocation.school_id, nextAllocation.semester);
+          if (hodPoolError) return res.status(400).json({ error: hodPoolError });
         }
         const room = await db.prepare("SELECT room_number, capacity, room_type, is_bookable FROM rooms WHERE id = ?").get(nextAllocation.room_id);
         if (!room) return res.status(400).json({ error: "Please select a valid room." });
@@ -7146,7 +7707,14 @@ var createCrudRoutes = (tableName, idField = "id") => {
         const passIdx = fields.indexOf("password");
         values[passIdx] = bcrypt.hashSync(req.body.password, 10);
       }
-      await db.prepare(`UPDATE ${tableName} SET ${setClause} WHERE ${idField} = ?`).run(...values);
+      if (tableName === "users") {
+        await db.transaction(async (transactionDb) => {
+          await transactionDb.prepare(`UPDATE ${tableName} SET ${setClause} WHERE ${idField} = ?`).run(...values);
+          await syncUserOfficialLink(transactionDb, req.params.id, requestedOfficialId);
+        });
+      } else {
+        await db.prepare(`UPDATE ${tableName} SET ${setClause} WHERE ${idField} = ?`).run(...values);
+      }
       if (tableName === "users" && userAssignmentPayload) {
         await syncUserSchoolAssignments(req.params.id, userAssignmentPayload);
         await syncUserDepartmentAssignments(req.params.id, userAssignmentPayload);
@@ -7779,6 +8347,7 @@ createCrudRoutes("room_type_usage_mappings");
 createCrudRoutes("functional_categories");
 createCrudRoutes("personnel_designations");
 createCrudRoutes("designation_category_mappings");
+createCrudRoutes("officials");
 createCrudRoutes("official_responsibility_assignments");
 createCrudRoutes("campuses");
 createCrudRoutes("buildings");

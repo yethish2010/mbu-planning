@@ -2531,6 +2531,7 @@ const upsertImportRecordsBulk = async (
   // Keep each request comfortably below serverless execution limits. Imports
   // remain idempotent: a retry updates a matching record instead of creating it.
   chunkSize: number = 10,
+  onProgress?: (completed: number, total: number) => void,
 ) => {
   if (!Array.isArray(entries) || entries.length === 0) return [];
 
@@ -2558,6 +2559,7 @@ const upsertImportRecordsBulk = async (
     }
     const chunkResults = Array.isArray(response?.results) ? response.results : [];
     results.push(...chunkResults);
+    onProgress?.(Math.min(start + chunk.length, entries.length), entries.length);
   }
   return results;
 };
@@ -2814,7 +2816,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Primary Department': '',
         'Access Type': 'Global',
         'Access Scope': 'All',
-        'Password / Admin Reset': 'Welcome123',
+        'Password / Admin Reset': '',
       },
       {
         'Full Name': 'Dr. Priya Pro Chancellor',
@@ -2827,7 +2829,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Primary Department': '',
         'Access Type': 'Global',
         'Access Scope': 'All',
-        'Password / Admin Reset': 'Welcome123',
+        'Password / Admin Reset': '',
       },
       {
         'Full Name': 'Dr. Arjun Vice Chancellor',
@@ -2840,7 +2842,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Primary Department': '',
         'Access Type': 'Global',
         'Access Scope': 'All',
-        'Password / Admin Reset': 'Welcome123',
+        'Password / Admin Reset': '',
       },
       {
         'Full Name': 'Dr. Nila Registrar',
@@ -2853,7 +2855,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Primary Department': '',
         'Access Type': 'Global',
         'Access Scope': 'All',
-        'Password / Admin Reset': 'Welcome123',
+        'Password / Admin Reset': '',
       },
       {
         'Full Name': 'Dr. Meena Dean PM',
@@ -2866,7 +2868,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Primary Department': '',
         'Access Type': 'Global',
         'Access Scope': 'All',
-        'Password / Admin Reset': 'Welcome123',
+        'Password / Admin Reset': '',
       },
       {
         'Full Name': 'Dr. Kavya Deputy Dean PM',
@@ -2879,7 +2881,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Primary Department': '',
         'Access Type': 'Global',
         'Access Scope': 'All',
-        'Password / Admin Reset': 'Welcome123',
+        'Password / Admin Reset': '',
       },
       {
         'Full Name': 'Dr. Meena Dean Single',
@@ -2892,7 +2894,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Primary Department': '',
         'Access Type': 'School',
         'Access Scope': 'School of Computing',
-        'Password / Admin Reset': 'Welcome123',
+        'Password / Admin Reset': '',
       },
       {
         'Full Name': 'Dr. Meena Dean Multi',
@@ -2905,7 +2907,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Primary Department': '',
         'Access Type': 'School',
         'Access Scope': 'School of Computing, School of Engineering',
-        'Password / Admin Reset': 'Welcome123',
+        'Password / Admin Reset': '',
       },
       {
         'Full Name': 'Dr. Ravi Kumar Single HOD',
@@ -2918,7 +2920,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Primary Department': 'Computer Science and Engineering',
         'Access Type': 'Department',
         'Access Scope': 'Computer Science and Engineering',
-        'Password / Admin Reset': 'Welcome123',
+        'Password / Admin Reset': '',
       },
       {
         'Full Name': 'Dr. Ravi Kumar Multi HOD',
@@ -2931,7 +2933,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Primary Department': 'Department of Paramedical',
         'Access Type': 'Department',
         'Access Scope': 'Department of Paramedical, Department of Physiotherapy',
-        'Password / Admin Reset': 'Welcome123',
+        'Password / Admin Reset': '',
       },
     ],
     instructions: [
@@ -2944,6 +2946,7 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
       'For HOD, Timetable Coordinator, Faculty, and Event Coordinator users, fill Assigned Departments and Primary Department. The system will infer Assigned Schools from the selected departments when possible.',
       'Global roles like Admin, Master Admin, Vice Chancellor, Pro-Chancellor, Registrar, Dean (P&M), and Deputy Dean (P&M) can keep school and department assignment columns blank.',
       'Access Type and Access Scope are imported for clarity, but standard roles still derive their final scope automatically: Global for admin/executive roles, School for Dean, and Department for HOD/Timetable Coordinator/Faculty/Event Coordinator.',
+      'For a new user, enter a unique temporary password of at least 8 characters. Leave Password / Admin Reset blank when re-importing an existing user unless you intend to reset it.',
     ],
   },
   'Faculty Profile': {
@@ -3407,11 +3410,12 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
     ],
   },
   'Department Allocation': {
-    headers: ['School', 'Department', 'Semester Type', 'Building', 'Block', 'Floor', 'Room', 'Room Type', 'Room Capacity', 'Required Capacity'],
+    headers: ['School', 'Mapping Mode', 'Department', 'Academic Calendar', 'Semester Type', 'Building', 'Block', 'Floor', 'Room', 'Room Type', 'Room Capacity', 'Required Capacity', 'Priority Level', 'Start Date', 'End Date'],
     exampleRows: [
       {
         School: 'School of Engineering',
         Department: 'Computer Science and Engineering',
+        'Academic Calendar': 'CSE Academic Calendar',
         'Semester Type': 'Odd',
         Building: 'Academic Block',
         Block: 'Block A',
@@ -3420,11 +3424,20 @@ const IMPORT_TEMPLATE_CONFIG: Record<string, { headers: string[]; exampleRows: R
         'Room Type': 'Classroom',
         'Room Capacity': 70,
         'Required Capacity': 60,
+        'Mapping Mode': 'Shared',
+        'Priority Level': '',
+        'Start Date': '',
+        'End Date': '',
       },
     ],
     instructions: [
       'Use this template in the HOD-level Department Room Mapping module after the matching HOD Room Allocation rows are already created.',
-      'School, Department, Semester Type, Building, Block, Floor, and Room must identify a room already allocated to that HOD for the same semester.',
+      'School, Department, Academic Calendar, Semester Type, Building, Block, Floor, and Room must identify a room already allocated to that HOD for the same semester.',
+      'Academic Calendar must belong to the selected department. For example, a CSE mapping must use the CSE Academic Calendar; an AIML mapping must use the AIML Academic Calendar.',
+      'For Shared, Exclusive, Priority, or Temporary use one row for each department. A bulk form selection creates these same individual records automatically.',
+      'When the same physical room is used by departments in different schools, create one Shared row per school and department. Each row must use that department’s own Academic Calendar and have a matching HOD Room Allocation for that school.',
+      'Mapping Mode is Shared by default. Use Common School Resource and leave Department blank when the room is available to every department in the selected school.',
+      'Priority mappings require Priority Level (1 is highest). Temporary mappings require Start Date and End Date.',
       'Room Type and Room Capacity are included to match the on-screen fields; they can be left blank because the app auto-fills them from Room Management during create/edit and validates them during import.',
       'Required Capacity is the department-usable capacity for that mapped room and cannot exceed the actual room capacity.',
     ],
@@ -4639,6 +4652,7 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
     },
     {
       name: 'University Officials', icon: Users, roles: ['Administrator', 'Admin', 'Master Admin'], children: [
+        { name: 'Official Directory', icon: Users, path: '/officials', roles: ['Administrator', 'Admin', 'Master Admin'] },
         { name: 'Designation Catalog', icon: Users, path: '/designation-catalog', roles: ['Administrator', 'Admin', 'Master Admin'] },
         { name: 'Leadership Assignments', icon: Users, path: '/official-responsibilities?section=leadership', roles: ['Administrator', 'Admin', 'Master Admin'] },
         { name: 'Department Responsibilities', icon: Users, roles: ['Administrator', 'Admin', 'Master Admin'], children: [
@@ -5122,7 +5136,7 @@ function LoginPage() {
               <input type="checkbox" className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
               <span className="text-sm text-slate-600 group-hover:text-slate-900">Remember Me</span>
             </label>
-            <p className="text-xs font-semibold text-slate-400">Password reset is handled by the Admin or Master Admin.</p>
+            <p className="text-xs font-semibold text-slate-400">Password reset is handled by the Master Admin.</p>
           </div>
 
           <div className="flex gap-3 pt-2">
@@ -5399,6 +5413,7 @@ export default function App() {
           } />
 
           <Route path="/users" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Dean (P&M)']}><Layout title="User Management"><UserManagement /></Layout></ProtectedRoute>} />
+          <Route path="/officials" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="Official Directory"><OfficialDirectoryManagement /></Layout></ProtectedRoute>} />
           <Route path="/official-responsibilities" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="University Officials & Responsibilities"><OfficialResponsibilitiesManagement /></Layout></ProtectedRoute>} />
           <Route path="/role-catalog" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="Application Role Catalog"><RoleCatalogManagement /></Layout></ProtectedRoute>} />
           <Route path="/designation-catalog" element={<ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin']}><Layout title="Designation Catalog"><DesignationCatalogManagement /></Layout></ProtectedRoute>} />
@@ -5410,7 +5425,7 @@ export default function App() {
                   { table: 'schools', label: 'Schools' },
                   { table: 'departments', label: 'Departments' },
                 ]}>
-                  <UserManagement fixedRole="HOD" />
+                  <HODManagement />
                 </DependencyGuard>
               </Layout>
             </ProtectedRoute>
@@ -7903,6 +7918,9 @@ function GenericCRUD({
   allowReset = true,
   rowActions,
   toolbarActions,
+  passwordResetAction,
+  submitOverride,
+  autoOpenCreateKey,
 }: {
   type: string,
   fields: any[],
@@ -7928,6 +7946,11 @@ function GenericCRUD({
   allowReset?: boolean,
   rowActions?: (item: any) => React.ReactNode,
   toolbarActions?: React.ReactNode,
+  passwordResetAction?: (item: any, temporaryPassword: string) => Promise<void>,
+  submitOverride?: (payload: any, formData: any, editingItem: any) => Promise<any>,
+  // Used by context-aware links (for example, Assign Office from an HOD row).
+  // The key makes the request idempotent across normal component re-renders.
+  autoOpenCreateKey?: string,
 }) {
   const [data, setData] = useState<any[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -7941,10 +7964,15 @@ function GenericCRUD({
   const [importNotice, setImportNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [lastImportAudit, setLastImportAudit] = useState<ImportAuditResult | null>(null);
   const [visiblePasswordFields, setVisiblePasswordFields] = useState<Record<string, boolean>>({});
+  const [resettingPasswordField, setResettingPasswordField] = useState<string | null>(null);
   const [openMultiSelectKey, setOpenMultiSelectKey] = useState<string | null>(null);
+  const [openSearchSelectKey, setOpenSearchSelectKey] = useState<string | null>(null);
+  const [searchSelectQueries, setSearchSelectQueries] = useState<Record<string, string>>({});
   const [searchTerm, setSearchTerm] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const multiSelectRef = useRef<HTMLDivElement | null>(null);
+  const searchSelectRef = useRef<HTMLDivElement | null>(null);
+  const handledAutoOpenCreateKeyRef = useRef('');
 
   useEffect(() => {
     setSearchTerm(initialSearchTerm || '');
@@ -7960,6 +7988,17 @@ function GenericCRUD({
     document.addEventListener('mousedown', handlePointerDown);
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, [openMultiSelectKey]);
+
+  useEffect(() => {
+    if (!openSearchSelectKey) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (searchSelectRef.current && !searchSelectRef.current.contains(event.target as Node)) {
+        setOpenSearchSelectKey(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [openSearchSelectKey]);
 
   const fetchData = async () => {
     const loadStartedAt = performance.now();
@@ -8046,17 +8085,25 @@ function GenericCRUD({
   const openCreateModal = async () => {
     await beforeFormOpen?.();
     setOpenMultiSelectKey(null);
+    setOpenSearchSelectKey(null);
+    setSearchSelectQueries({});
     setVisiblePasswordFields({});
     setEditingItem(null);
     setFormData({ ...(initialFormData || {}) });
     setIsModalOpen(true);
   };
 
+  useEffect(() => {
+    if (!autoOpenCreateKey || handledAutoOpenCreateKeyRef.current === autoOpenCreateKey) return;
+    handledAutoOpenCreateKeyRef.current = autoOpenCreateKey;
+    void openCreateModal();
+  }, [autoOpenCreateKey]);
+
   const getFieldDisplayValue = (field: any, item: any) => {
     if (field.render) return field.render(item);
     const value = item[field.key];
 
-    if (field.type === 'select') {
+    if (field.type === 'select' || field.type === 'searchable-select') {
       if (field.multiple) {
         const selectedValues = getMultiSelectValues(value);
         const labels = selectedValues.map((selectedValue: string) => {
@@ -8074,6 +8121,13 @@ function GenericCRUD({
   const applyFieldValueChange = (field: any, value: any) => {
     const nextData = { ...formData, [field.key]: value };
     field.resetKeys?.forEach((key: string) => { nextData[key] = ''; });
+    if (field.resetKeys?.length) {
+      setSearchSelectQueries(current => {
+        const nextQueries = { ...current };
+        field.resetKeys.forEach((key: string) => { delete nextQueries[key]; });
+        return nextQueries;
+      });
+    }
     setFormData(field.onChange ? field.onChange(nextData, value, editingItem) : nextData);
   };
   const getFormFieldLabel = (field: any) => {
@@ -8302,36 +8356,48 @@ function GenericCRUD({
     let payload = formData;
     try {
       payload = prepareSubmitData ? await prepareSubmitData(formData, editingItem) : formData;
+      const unselectedSearchField = formFields.find(field =>
+        field.type === 'searchable-select' && field.required !== false && !payload?.[field.key]
+      );
+      if (unselectedSearchField) {
+        throw new Error(`Select an existing ${getFormFieldLabel(unselectedSearchField)} from the suggestions.`);
+      }
       validateDateRangeOrThrow(payload?.start_date, payload?.end_date, 'Start date', 'End date');
       validateDateRangeOrThrow(payload?.dateFrom, payload?.dateTo, 'From date', 'To date');
     } catch (err: any) {
       alert(`Error: ${err.message || 'Operation failed'}`);
       return;
     }
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      credentials: 'include'
-    });
-    if (res.ok) {
-      const savedItem = await res.json();
-      try {
-        if (afterSubmit) {
-          await afterSubmit(savedItem, formData, editingItem);
+    try {
+      let savedItem: any;
+      if (submitOverride) {
+        savedItem = await submitOverride(payload, formData, editingItem);
+      } else {
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          credentials: 'include'
+        });
+        const responseText = await res.text();
+        let responseBody: any = {};
+        try {
+          responseBody = responseText ? JSON.parse(responseText) : {};
+        } catch {
+          throw new Error(`The ${type} service returned an invalid response. Restart the local development server and try again.`);
         }
-      } catch (err: any) {
-        alert(`Saved ${type}, but follow-up setup failed: ${err.message || 'Operation failed'}`);
+        if (!res.ok) throw new Error(responseBody.error || 'Operation failed');
+        savedItem = responseBody;
       }
+      if (afterSubmit) await afterSubmit(savedItem, formData, editingItem);
       setIsModalOpen(false);
       setEditingItem(null);
       setFormData(initialFormData);
       invalidateSharedLookupCache();
       await fetchData();
       if (onDataChanged) await onDataChanged();
-    } else {
-      const err = await res.json();
-      alert(`Error: ${err.error || 'Operation failed'}`);
+    } catch (err: any) {
+      alert(`Error: ${err.message || 'Operation failed'}`);
     }
   };
 
@@ -8655,7 +8721,7 @@ function GenericCRUD({
                 {formFields.filter(f => !f.show || f.show(formData, editingItem)).map(f => (
                   <div key={f.key} className={cn("space-y-1", f.fullWidth && "col-span-2")}>
                     <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">{getFormFieldLabel(f)}</label>
-                    {f.type === 'select' ? (
+                    {f.renderForm ? f.renderForm(formData, editingItem) : f.type === 'select' || f.type === 'searchable-select' ? (
                       f.multiple ? (
                         <div className="relative" ref={openMultiSelectKey === f.key ? multiSelectRef : null}>
                           <input
@@ -8709,6 +8775,61 @@ function GenericCRUD({
                             </div>
                           )}
                         </div>
+                      ) : f.type === 'searchable-select' ? (
+                        <div className="relative" ref={openSearchSelectKey === f.key ? searchSelectRef : null}>
+                          {(() => {
+                            const options = getFieldOptions(f, formData);
+                            const selectedOption = options.find((opt: any) => getOptionValue(opt)?.toString() === formData[f.key]?.toString());
+                            const query = searchSelectQueries[f.key] ?? (selectedOption ? getOptionLabel(selectedOption) : '');
+                            const normalizedQuery = query.toString().trim().toLowerCase();
+                            const matches = options.filter((opt: any) => getOptionLabel(opt).toString().toLowerCase().includes(normalizedQuery)).slice(0, 50);
+                            return <>
+                              <div className="relative">
+                                <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                <input
+                                  required={f.required !== false}
+                                  value={query}
+                                  onFocus={() => setOpenSearchSelectKey(f.key)}
+                                  onChange={e => {
+                                    setSearchSelectQueries(current => ({ ...current, [f.key]: e.target.value }));
+                                    setOpenSearchSelectKey(f.key);
+                                    if (formData[f.key]) applyFieldValueChange(f, '');
+                                  }}
+                                  disabled={isFieldDisabled(f)}
+                                  className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-9 text-sm focus:border-emerald-500 focus:outline-none"
+                                  placeholder={f.emptyOptionLabel || `Type to search ${getFormFieldLabel(f)}`}
+                                  autoComplete="off"
+                                />
+                                {formData[f.key] && (
+                                  <button type="button" onClick={() => {
+                                    applyFieldValueChange(f, '');
+                                    setSearchSelectQueries(current => ({ ...current, [f.key]: '' }));
+                                    setOpenSearchSelectKey(f.key);
+                                  }} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700" aria-label={`Clear ${getFormFieldLabel(f)}`}>
+                                    <X size={14} />
+                                  </button>
+                                )}
+                              </div>
+                              {openSearchSelectKey === f.key && (
+                                <div className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
+                                  {matches.length === 0 ? (
+                                    <p className="px-3 py-2 text-sm text-slate-400">No matching records. Select an existing record only.</p>
+                                  ) : matches.map((opt: any) => {
+                                    const value = getOptionValue(opt)?.toString() || '';
+                                    const label = getOptionLabel(opt);
+                                    return <button key={value} type="button" onClick={() => {
+                                      applyFieldValueChange(f, value);
+                                      setSearchSelectQueries(current => ({ ...current, [f.key]: label }));
+                                      setOpenSearchSelectKey(null);
+                                    }} className="block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-emerald-50 hover:text-emerald-900">
+                                      {label}
+                                    </button>;
+                                  })}
+                                </div>
+                              )}
+                            </>;
+                          })()}
+                        </div>
                       ) : (
                         <select
                           required={f.required !== false}
@@ -8717,7 +8838,7 @@ function GenericCRUD({
                           disabled={isFieldDisabled(f)}
                           className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
                         >
-                          <option value="">Select {getFormFieldLabel(f)}</option>
+                          <option value="">{f.emptyOptionLabel || `Select ${getFormFieldLabel(f)}`}</option>
                           {getFieldOptions(f, formData).map((opt: any) => {
                             const value = getOptionValue(opt);
                             const label = getOptionLabel(opt);
@@ -8738,33 +8859,60 @@ function GenericCRUD({
                       />
                     ) : f.type === 'password' ? (
                       <div className="space-y-2">
-                        <div className="relative">
-                          <input
-                            type={visiblePasswordFields[f.key] ? 'text' : 'password'}
-                            required={f.required !== false}
-                            value={formData[f.key] || ''}
-                            onChange={e => applyFieldValueChange(f, e.target.value)}
-                            readOnly={isFieldReadOnly(f)}
-                            disabled={isFieldDisabled(f)}
-                            className="w-full px-3 py-2 pr-16 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
-                            placeholder={getFieldPlaceholder(f) || (editingItem ? 'Enter new password' : `Enter ${getFormFieldLabel(f)}`)}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setVisiblePasswordFields(prev => ({ ...prev, [f.key]: !prev[f.key] }))}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500 hover:text-slate-800"
-                          >
-                            {visiblePasswordFields[f.key] ? 'Hide' : 'Show'}
-                          </button>
+                        <div className="flex items-stretch gap-2">
+                          <div className="relative min-w-0 flex-1">
+                            <input
+                              type={visiblePasswordFields[f.key] ? 'text' : 'password'}
+                              required={f.required !== false}
+                              value={formData[f.key] || ''}
+                              onChange={e => applyFieldValueChange(f, e.target.value)}
+                              readOnly={isFieldReadOnly(f)}
+                              disabled={isFieldDisabled(f) || resettingPasswordField === f.key}
+                              className="w-full px-3 py-2 pr-16 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
+                              placeholder={getFieldPlaceholder(f) || (editingItem ? 'Enter new temporary password' : `Enter ${getFormFieldLabel(f)}`)}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setVisiblePasswordFields(prev => ({ ...prev, [f.key]: !prev[f.key] }))}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500 hover:text-slate-800"
+                            >
+                              {visiblePasswordFields[f.key] ? 'Hide' : 'Show'}
+                            </button>
+                          </div>
+                          {editingItem && passwordResetAction && (
+                            <button
+                              type="button"
+                              disabled={resettingPasswordField === f.key}
+                              onClick={() => {
+                                void (async () => {
+                                  const temporaryPassword = formData[f.key]?.toString().trim() || '';
+                                  if (temporaryPassword.length < 8) {
+                                    alert('Enter a unique temporary password of at least 8 characters before resetting.');
+                                    return;
+                                  }
+                                  if (!confirm(`Reset the password for ${editingItem.full_name || editingItem.email || 'this user'}? They will be required to change it at their next login.`)) return;
+                                  try {
+                                    setResettingPasswordField(f.key);
+                                    await passwordResetAction(editingItem, temporaryPassword);
+                                    setFormData((current: any) => ({ ...current, [f.key]: '' }));
+                                    setVisiblePasswordFields(prev => ({ ...prev, [f.key]: false }));
+                                    await fetchData();
+                                    alert('Temporary password reset. The user must set a new password at their next login.');
+                                  } catch (err: any) {
+                                    alert(`Password reset failed: ${err.message || 'Operation failed'}`);
+                                  } finally {
+                                    setResettingPasswordField(null);
+                                  }
+                                })();
+                              }}
+                              className="shrink-0 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {resettingPasswordField === f.key ? 'Resetting...' : 'Reset Password'}
+                            </button>
+                          )}
                         </div>
-                        {editingItem && (
-                          <button
-                            type="button"
-                            onClick={() => setFormData({ ...formData, [f.key]: 'Welcome123' })}
-                            className="w-full px-3 py-2 bg-amber-50 text-amber-700 border border-amber-100 rounded-lg text-xs font-bold hover:bg-amber-100"
-                          >
-                            Reset Password to Welcome123
-                          </button>
+                        {editingItem && passwordResetAction && (
+                          <p className="text-xs text-slate-500">Only an Administrator or Master Admin can reset a password. This sets a temporary password and requires a change at the next login.</p>
                         )}
                       </div>
                     ) : (
@@ -9514,14 +9662,16 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
   const [schools, setSchools] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [customRoles, setCustomRoles] = useState<any[]>([]);
+  const [officials, setOfficials] = useState<any[]>([]);
   const [officialResponsibilities, setOfficialResponsibilities] = useState<any[]>([]);
   const [designations, setDesignations] = useState<any[]>([]);
   useEffect(() => {
-    fetchSharedLookupJsons(['/api/schools', '/api/departments', '/api/custom_roles', '/api/official_responsibility_assignments', '/api/personnel_designations'])
-      .then(([schoolData, departmentData, customRoleData, responsibilityData, designationData]) => {
+    fetchSharedLookupJsons(['/api/schools', '/api/departments', '/api/custom_roles', '/api/officials', '/api/official_responsibility_assignments', '/api/personnel_designations'])
+      .then(([schoolData, departmentData, customRoleData, officialData, responsibilityData, designationData]) => {
         setSchools(Array.isArray(schoolData) ? schoolData : []);
         setDepartments(Array.isArray(departmentData) ? departmentData : []);
         setCustomRoles(Array.isArray(customRoleData) ? customRoleData : []);
+        setOfficials(Array.isArray(officialData) ? officialData : []);
         setOfficialResponsibilities(Array.isArray(responsibilityData) ? responsibilityData : []);
         setDesignations(Array.isArray(designationData) ? designationData : []);
       })
@@ -9529,6 +9679,7 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
         setSchools([]);
         setDepartments([]);
         setCustomRoles([]);
+        setOfficials([]);
         setOfficialResponsibilities([]);
         setDesignations([]);
       });
@@ -9553,9 +9704,12 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
   }));
   const getActiveUniversityDesignations = (userId: any) => {
     const today = new Date().toISOString().slice(0, 10);
+    const officialIds = officials
+      .filter(official => idsMatch(official.linked_user_id, userId))
+      .map(official => official.id);
     const names = officialResponsibilities
       .filter(assignment =>
-        idsMatch(assignment.user_id, userId)
+        (idsMatch(assignment.user_id, userId) || officialIds.some(officialId => idsMatch(assignment.official_id, officialId)))
         && assignment.status === 'Active'
         && (!assignment.effective_from || assignment.effective_from <= today)
         && (!assignment.effective_to || assignment.effective_to >= today)
@@ -9637,14 +9791,45 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
   };
 
   const fields = [
-    { key: 'full_name', label: 'Full Name' },
-    { key: 'employee_id', label: 'Employee ID' },
+    {
+      key: 'official_id',
+      label: 'Official Directory Record',
+      type: 'select',
+      required: false,
+      // This is a create/edit-only relationship selector. The User table is
+      // intentionally about login accounts, while Official Directory owns the
+      // relationship and displays it in its own module.
+      formOnly: true,
+      fullWidth: true,
+      options: (formState: any) => [
+        { value: '', label: 'No official record / create a standalone user' },
+        ...officials
+          .filter((official) => !official.linked_user_id || idsMatch(official.id, formState?.official_id))
+          .filter((official) => official.status !== 'Inactive')
+          .sort((left, right) => (left.full_name || '').localeCompare(right.full_name || ''))
+          .map((official) => ({
+            value: official.id,
+            label: `${official.full_name}${official.employee_id ? ` - ${official.employee_id}` : ''}${official.email ? ` - ${official.email}` : ''}`,
+          })),
+      ],
+      onChange: (nextData: any) => {
+        const selectedOfficial = officials.find((official) => idsMatch(official.id, nextData.official_id));
+        if (!selectedOfficial) return nextData;
+        return {
+          ...nextData,
+          full_name: selectedOfficial.full_name || '',
+          employee_id: selectedOfficial.employee_id || '',
+          email: selectedOfficial.email || '',
+        };
+      },
+    },
+    { key: 'full_name', label: 'Full Name', readOnly: (formState: any) => !!formState?.official_id },
+    { key: 'employee_id', label: 'Employee ID', readOnly: (formState: any) => !!formState?.official_id },
     { key: 'role', label: 'Application Access Role', type: 'select', options: applicationAccessRoleOptions, disabled: !!fixedRole },
-    { key: 'email', label: 'Email Address' },
-    { key: 'university_designations', label: 'University Designation', tableOnly: true, render: (item: any) => getActiveUniversityDesignations(item.id) },
+    { key: 'email', label: 'Email Address', readOnly: (formState: any) => !!formState?.official_id },
     {
       key: 'assigned_school_ids',
-      label: 'School',
+      label: 'Assigned Schools',
       type: 'select',
       required: false,
       formOnly: true,
@@ -9674,7 +9859,7 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
       formOnly: true,
       options: (formState: any) => resolvePrimarySchoolOptions(formState),
     },
-    { key: 'assigned_schools', label: 'Schools', tableOnly: true },
+    { key: 'assigned_schools', label: 'Assigned Schools', tableOnly: true },
     { key: 'primary_school', label: 'Primary School', tableOnly: true },
     {
       key: 'assigned_department_ids',
@@ -9702,11 +9887,18 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
     },
     { key: 'assigned_departments', label: 'Assigned Departments', tableOnly: true },
     { key: 'primary_department', label: 'Primary Department', tableOnly: true },
-    { key: 'department', label: 'Legacy Department', tableOnly: true },
     { key: 'access_type', label: 'Access Type', type: 'select', required: false, options: ['Global', 'School', 'Department'] },
     { key: 'access_scope', label: 'Access Scope', required: false },
-    { key: 'password_status', label: 'Password', tableOnly: true, render: (item: any) => item.force_password_change ? 'Temporary - change required' : 'Hidden - reset in edit' },
-    { key: 'password', label: 'Password / Admin Reset', type: 'password', formOnly: true, required: false },
+    { key: 'password_status', label: 'Password / Admin Reset', tableOnly: true, render: (item: any) => item.force_password_change ? 'Temporary - change required' : 'Hidden - reset in edit' },
+    {
+      key: 'password',
+      label: 'Password / Admin Reset (required for new user)',
+      type: 'password',
+      formOnly: true,
+      fullWidth: true,
+      required: false,
+      show: (_formData: any, editingItem: any) => !editingItem || ['administrator', 'master admin'].includes(normalizeRoleValue(user?.role)),
+    },
   ];
 
   const prepareFormData = (item: any) => {
@@ -9731,6 +9923,7 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
 
     return {
       ...item,
+      official_id: officials.find((official) => idsMatch(official.linked_user_id, item?.id))?.id?.toString() || '',
       assigned_school_ids: assignedSchoolIds.join(','),
       primary_school_id: primarySchoolId,
       assigned_department_ids: assignedDepartmentIds.join(','),
@@ -9740,6 +9933,9 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
   };
   const prepareSubmitData = (data: any, editingItem: any) => {
     const payload = { ...data };
+    // Keep the selected official in the request. The server validates and
+    // saves this relationship atomically with the user update.
+    payload.official_id = payload.official_id?.toString().trim() || '';
     payload.role = canonicalizeRoleLabel(payload.role);
     const normalizedRole = normalizeRoleValue(payload.role);
     const assignedDepartmentIds = parseSelectionValues(payload.assigned_department_ids);
@@ -9794,21 +9990,24 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
       }
     }
     if (editingItem && !payload.password) delete payload.password;
-    if (!editingItem && !payload.password) payload.password = 'Welcome123';
     return payload;
   };
 
-  const handleImport = async (data: any[]) => {
-    const entries = data.map((row) => {
+  const handleImport = async (data: any[], reportProgress?: ImportProgressReporter): Promise<ImportAuditResult> => {
+    const entries: BulkImportEntry[] = [];
+    const auditRows: ImportAuditRow[] = [];
+    data.forEach((row) => {
+      const rowNumber = row.__rowNumber ?? '?';
       const assignedSchoolNames = getImportValue(row, ['Schools', 'Assigned Schools', 'School'])?.toString() || row['School'];
       const assignedDepartmentNames = getImportValue(row, ['Departments', 'Department', 'Assigned Departments'])?.toString() || row['Department'];
       const primarySchoolName = getImportValue(row, ['Primary School'])?.toString() || '';
       const primaryDepartmentName = getImportValue(row, ['Primary Department'])?.toString() || '';
+      const password = getImportValue(row, ['Password', 'Password / Admin Reset'])?.toString().trim() || '';
       const payload = {
-        full_name: row['Full Name'],
-        employee_id: row['Employee ID']?.toString(),
+        full_name: row['Full Name']?.toString().trim() || '',
+        employee_id: row['Employee ID']?.toString().trim() || '',
         role: canonicalizeRoleLabel(getImportValue(row, ['Application Access Role', 'Role'])),
-        email: row['Email Address'],
+        email: row['Email Address']?.toString().trim() || '',
         school: primarySchoolName || assignedSchoolNames,
         assigned_schools: assignedSchoolNames,
         primary_school: primarySchoolName,
@@ -9817,13 +10016,91 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
         primary_department: primaryDepartmentName,
         access_type: row['Access Type'],
         access_scope: row['Access Scope'],
-        password: getImportValue(row, ['Password', 'Password / Admin Reset'])?.toString() || 'Welcome123'
+        ...(password ? { password } : {}),
       };
-      return !payload.email || !payload.employee_id
-        ? null
-        : { payload, uniqueFieldGroups: [['employee_id'], ['email']] };
-    }).filter(Boolean) as BulkImportEntry[];
-    await upsertImportRecordsBulk('/api/users', entries);
+      const auditBase = {
+        Sheet: row.__sheetName || 'Template',
+        'Row Number': rowNumber,
+        'Full Name': payload.full_name,
+        'Employee ID': payload.employee_id,
+        'Email Address': payload.email,
+      };
+      if (!payload.full_name) {
+        auditRows.push({ ...auditBase, Status: 'Failed', Action: 'Validation', Reason: 'Full Name is required.' });
+        return;
+      }
+      if (!payload.employee_id && !payload.email) {
+        auditRows.push({ ...auditBase, Status: 'Skipped', Action: 'Not imported', Reason: 'Employee ID and Email Address are required.' });
+        return;
+      }
+      if (!payload.employee_id) {
+        auditRows.push({ ...auditBase, Status: 'Skipped', Action: 'Not imported', Reason: 'Employee ID is required. The row was not sent for import.' });
+        return;
+      }
+      if (!payload.email) {
+        auditRows.push({ ...auditBase, Status: 'Skipped', Action: 'Not imported', Reason: 'Email Address is required. The row was not sent for import.' });
+        return;
+      }
+      if (!payload.role) {
+        auditRows.push({ ...auditBase, Status: 'Failed', Action: 'Validation', Reason: 'Application Access Role is required.' });
+        return;
+      }
+      if (password && password.length < 8) {
+        auditRows.push({ ...auditBase, Status: 'Failed', Action: 'Validation', Reason: 'Password / Admin Reset must contain at least 8 characters.' });
+        return;
+      }
+      entries.push({ payload, uniqueFieldGroups: [['employee_id'], ['email']] });
+      auditRows.push({ ...auditBase, Status: 'Pending', Action: 'Import', Reason: '' });
+    });
+
+    const skippedBeforeImport = auditRows.filter((row) => row.Status === 'Skipped').length;
+    reportProgress?.({
+      completed: 0,
+      total: entries.length || 1,
+      status: entries.length
+        ? `Validated ${entries.length} user ${entries.length === 1 ? 'row' : 'rows'}; saving records${skippedBeforeImport ? ` (${skippedBeforeImport} skipped)` : ''}`
+        : 'No valid user rows to save',
+    });
+    const results = entries.length
+      ? await upsertImportRecordsBulk('/api/users', entries, 10, (completed, total) => {
+        reportProgress?.({
+          completed,
+          total,
+          status: `Saved ${completed} of ${total} valid user ${total === 1 ? 'row' : 'rows'}`,
+        });
+      })
+      : [];
+    let created = 0;
+    let updated = 0;
+    let failed = 0;
+    let resultIndex = 0;
+    auditRows.forEach((auditRow) => {
+      if (auditRow.Status !== 'Pending') return;
+      const result = results[resultIndex++];
+      if (!result?.ok) {
+        auditRow.Status = 'Failed';
+        auditRow.Action = 'Import failed';
+        auditRow.Reason = result?.error || 'Unable to save this user.';
+        failed += 1;
+      } else if (result.action === 'updated') {
+        auditRow.Status = 'Updated';
+        auditRow.Action = 'Updated existing user';
+        updated += 1;
+      } else {
+        auditRow.Status = 'Created';
+        auditRow.Action = 'Created new user';
+        created += 1;
+      }
+    });
+    const skipped = auditRows.filter((row) => row.Status === 'Skipped').length;
+    const validationFailed = auditRows.filter((row) => row.Status === 'Failed' && row.Action === 'Validation').length;
+    return {
+      message: `User import complete: ${created} created, ${updated} updated, ${skipped} skipped, ${failed + validationFailed} failed.`,
+      summary: { totalRowsRead: data.length, validRows: entries.length, created, updated, skipped, failed: failed + validationFailed },
+      auditTitle: 'User Import Audit',
+      auditHeaders: ['Sheet', 'Row Number', 'Full Name', 'Employee ID', 'Email Address', 'Status', 'Action', 'Reason'],
+      auditRows,
+    };
   };
 
   const handleHodImport = async (data: any[]) => {
@@ -9836,6 +10113,7 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
       const school = schools.find((item: any) => normalizeLookupValue(item.name) === normalizeLookupValue(schoolName));
       const department = departments.find((item: any) => normalizeLookupValue(item.name) === normalizeLookupValue(departmentName));
       if (!employeeId || !email || !fullName || !school || !department || !idsMatch(department.school_id, school.id)) return null;
+      const password = getImportValue(row, ['Password', 'Password / Admin Reset'])?.toString().trim() || '';
       return {
         payload: {
           full_name: fullName,
@@ -9850,13 +10128,45 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
           primary_department: department.name,
           access_type: getImportValue(row, ['Access Type'])?.toString().trim() || 'Department',
           access_scope: getImportValue(row, ['Access Scope'])?.toString().trim() || department.name,
-          password: getImportValue(row, ['Password', 'Password / Admin Reset'])?.toString() || 'Welcome123',
+          ...(password ? { password } : {}),
         },
         uniqueFieldGroups: [['employee_id'], ['email']],
       };
     }).filter(Boolean) as BulkImportEntry[];
     if (!entries.length) throw new Error('No valid HOD rows found. Each row requires Full Name, Employee ID, Email Address, an existing Primary School, and an existing Primary Department in that school.');
     await upsertImportRecordsBulk('/api/users', entries);
+  };
+
+  const createOrLinkOfficialRecord = async (targetUser: any) => {
+    const response = await fetch(`/api/users/${targetUser.id}/create-official-record`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(result.error || 'Unable to create or link the Official Directory record.');
+    }
+    if (result?.official) {
+      setOfficials((current) => {
+        const withoutSavedOfficial = current.filter((official) => !idsMatch(official.id, result.official.id));
+        return [...withoutSavedOfficial, result.official];
+      });
+    }
+    invalidateSharedLookupCache(['/api/officials', '/api/users']);
+    const actionLabel = result.action === 'created'
+      ? 'created'
+      : result.action === 'linked'
+        ? 'linked to the existing'
+        : 'already linked to an';
+    alert(`${targetUser.full_name || 'User'} is ${actionLabel} Official Directory record.`);
+  };
+
+  const refreshOfficialsAfterUserSave = async () => {
+    const response = await fetch('/api/officials', { credentials: 'include' });
+    if (!response.ok) return;
+    const nextOfficials = await response.json().catch(() => []);
+    if (Array.isArray(nextOfficials)) setOfficials(nextOfficials);
+    invalidateSharedLookupCache(['/api/officials', '/api/users']);
   };
 
   const isFixedRoleRecord = (item: any) =>
@@ -9870,14 +10180,55 @@ function UserManagement({ fixedRole }: { fixedRole?: string }) {
       onImport={fixedRole === 'HOD' ? handleHodImport : (!fixedRole && isAdminRole(user?.role) ? handleImport : undefined)}
       prepareFormData={prepareFormData}
       prepareSubmitData={prepareSubmitData}
+      afterSubmit={refreshOfficialsAfterUserSave}
+      passwordResetAction={!fixedRole && ['administrator', 'master admin'].includes(normalizeRoleValue(user?.role))
+        ? async (targetUser, temporaryPassword) => {
+            const response = await fetch(`/api/users/${targetUser.id}/reset-password`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({ password: temporaryPassword }),
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.error || 'Unable to reset the password.');
+          }
+        : undefined}
       dataFilter={(item: any) => isFixedRoleRecord(item) && canManageUserRecord(item)}
       initialFormData={fixedRole ? { role: fixedRole, access_type: 'Department' } : {}}
       templateConfig={fixedRole === 'HOD' ? {
         headers: ['Full Name', 'Employee ID', 'Email Address', 'Primary School', 'Primary Department', 'Access Type', 'Access Scope', 'Password'],
-        exampleRows: [{ 'Full Name': 'Dr. Anil Kumar', 'Employee ID': 'HOD-CSE-001', 'Email Address': 'anil.kumar@mbu.asia', 'Primary School': 'School of Computing', 'Primary Department': 'Department of Computer Science and Engineering', 'Access Type': 'Department', 'Access Scope': 'Department of Computer Science and Engineering', Password: 'Welcome123' }],
-        instructions: ['Create the School and Department before importing an HOD.', 'Primary Department must belong to the selected Primary School.', 'Every imported record is created or updated with HOD application access. Employee ID and Email Address are the matching keys.'],
+        exampleRows: [{ 'Full Name': 'Dr. Anil Kumar', 'Employee ID': 'HOD-CSE-001', 'Email Address': 'anil.kumar@mbu.asia', 'Primary School': 'School of Computing', 'Primary Department': 'Department of Computer Science and Engineering', 'Access Type': 'Department', 'Access Scope': 'Department of Computer Science and Engineering', Password: '' }],
+        instructions: ['Create the School and Department before importing an HOD.', 'Primary Department must belong to the selected Primary School.', 'Every imported record is created or updated with HOD application access. Employee ID and Email Address are the matching keys.', 'For a new user, enter a unique temporary password of at least 8 characters. Leave Password blank when re-importing an existing user unless you intend to reset it.'],
       } : undefined}
       allowReset={!fixedRole && isAdminRole(user?.role)}
+      rowActions={isAdminRole(user?.role) ? (item: any) => {
+        const hasOfficialRecord = officials.some((official) => idsMatch(official.linked_user_id, item.id));
+        if (hasOfficialRecord) {
+          return (
+            <span
+              title="Linked to Official Directory"
+              className="inline-flex p-2 text-emerald-600"
+              aria-label="Linked to Official Directory"
+            >
+              <Check size={16} />
+            </span>
+          );
+        }
+        return (
+          <button
+            type="button"
+            title="Create or link Official Directory record"
+            aria-label="Create or link Official Directory record"
+            onClick={() => {
+              if (!confirm(`Create or link an Official Directory record for ${item.full_name || item.email}?`)) return;
+              void createOrLinkOfficialRecord(item).catch((error: any) => alert(error?.message || 'Unable to create or link the Official Directory record.'));
+            }}
+            className="p-2 text-slate-400 hover:text-indigo-600 transition-colors"
+          >
+            <Users size={16} />
+          </button>
+        );
+      } : undefined}
       toolbarActions={fixedRole === 'HOD' ? (
         <Link
           to="/space-assignments"
@@ -10082,18 +10433,198 @@ function CatalogMasterImport({ kind, onImported }: { kind: 'room' | 'designation
   );
 }
 
+function OfficialDirectoryManagement() {
+  const [users, setUsers] = useState<any[]>([]);
+
+  const refreshUsers = async () => {
+    const userData = await fetchSharedLookupJson('/api/users');
+    setUsers(Array.isArray(userData) ? userData : []);
+  };
+
+  useEffect(() => { void refreshUsers(); }, []);
+
+  const handleImport = async (rows: any[], reportProgress?: ImportProgressReporter): Promise<ImportAuditResult> => {
+    const entries: BulkImportEntry[] = [];
+    const auditRows: ImportAuditRow[] = [];
+    const allowedStatuses = new Set(['active', 'inactive']);
+
+    rows.forEach((row) => {
+      const officialCode = getImportValue(row, ['Official ID', 'Official Code'])?.toString().trim() || '';
+      const fullName = getImportValue(row, ['Full Name', 'Official Name'])?.toString().trim() || '';
+      const employeeId = getImportValue(row, ['Employee ID'])?.toString().trim() || '';
+      const email = getImportValue(row, ['Official Email', 'Email Address', 'Email'])?.toString().trim() || '';
+      const linkedUserValue = getImportValue(row, ['Linked User Account', 'Linked User'])?.toString().trim() || '';
+      const status = getImportValue(row, ['Status'])?.toString().trim() || 'Active';
+      const auditBase = {
+        Sheet: row.__sheetName || 'Template',
+        'Row Number': row.__rowNumber ?? '?',
+        'Official ID': officialCode,
+        'Full Name': fullName,
+        'Employee ID': employeeId,
+        'Official Email': email,
+      };
+
+      if (!fullName) {
+        auditRows.push({ ...auditBase, Status: 'Failed', Action: 'Validation', Reason: 'Full Name is required.' });
+        return;
+      }
+      if (!officialCode && !employeeId && !email) {
+        auditRows.push({ ...auditBase, Status: 'Skipped', Action: 'Not imported', Reason: 'Provide at least one unique identifier: Official ID, Employee ID, or Official Email.' });
+        return;
+      }
+      if (!allowedStatuses.has(normalizeLookupValue(status))) {
+        auditRows.push({ ...auditBase, Status: 'Failed', Action: 'Validation', Reason: 'Status must be Active or Inactive.' });
+        return;
+      }
+
+      const matchingUsers = linkedUserValue
+        ? users.filter((user) => [user.id, user.employee_id, user.email, user.full_name]
+          .some((value) => normalizeLookupValue(value) === normalizeLookupValue(linkedUserValue)))
+        : [];
+      if (linkedUserValue && matchingUsers.length === 0) {
+        auditRows.push({ ...auditBase, Status: 'Failed', Action: 'Validation', Reason: `Linked User Account \"${linkedUserValue}\" was not found. Leave it blank when no login is required.` });
+        return;
+      }
+      if (matchingUsers.length > 1) {
+        auditRows.push({ ...auditBase, Status: 'Failed', Action: 'Validation', Reason: `Linked User Account \"${linkedUserValue}\" is ambiguous. Use the user's email address or employee ID.` });
+        return;
+      }
+
+      entries.push({
+        payload: {
+          official_code: officialCode || null,
+          full_name: fullName,
+          employee_id: employeeId || null,
+          email: email || null,
+          linked_user_id: matchingUsers[0]?.id || null,
+          status: normalizeLookupValue(status) === 'inactive' ? 'Inactive' : 'Active',
+          remarks: getImportValue(row, ['Remarks'])?.toString().trim() || null,
+        },
+        uniqueFieldGroups: [['official_code'], ['employee_id'], ['email']],
+      });
+      auditRows.push({ ...auditBase, Status: 'Pending', Action: 'Import', Reason: '' });
+    });
+
+    const skippedBeforeImport = auditRows.filter((row) => row.Status === 'Skipped').length;
+    reportProgress?.({
+      completed: 0,
+      total: entries.length || 1,
+      status: entries.length
+        ? `Validated ${entries.length} official ${entries.length === 1 ? 'row' : 'rows'}; saving records${skippedBeforeImport ? ` (${skippedBeforeImport} skipped)` : ''}`
+        : 'No valid official rows to save',
+    });
+    const results = entries.length
+      ? await upsertImportRecordsBulk('/api/officials', entries, 10, (completed, total) => {
+        reportProgress?.({
+          completed,
+          total,
+          status: `Saved ${completed} of ${total} valid official ${total === 1 ? 'row' : 'rows'}`,
+        });
+      })
+      : [];
+
+    let created = 0;
+    let updated = 0;
+    let failed = 0;
+    let resultIndex = 0;
+    auditRows.forEach((auditRow) => {
+      if (auditRow.Status !== 'Pending') return;
+      const result = results[resultIndex++];
+      if (!result?.ok) {
+        auditRow.Status = 'Failed';
+        auditRow.Action = 'Import failed';
+        auditRow.Reason = result?.error || 'Unable to save this official.';
+        failed += 1;
+      } else if (result.action === 'updated') {
+        auditRow.Status = 'Updated';
+        auditRow.Action = 'Updated existing official';
+        updated += 1;
+      } else {
+        auditRow.Status = 'Created';
+        auditRow.Action = 'Created new official';
+        created += 1;
+      }
+    });
+    const skipped = auditRows.filter((row) => row.Status === 'Skipped').length;
+    const validationFailed = auditRows.filter((row) => row.Status === 'Failed' && row.Action === 'Validation').length;
+    return {
+      message: `Official Directory import complete: ${created} created, ${updated} updated, ${skipped} skipped, ${failed + validationFailed} failed.`,
+      summary: { totalRowsRead: rows.length, validRows: entries.length, created, updated, skipped, failed: failed + validationFailed },
+      auditTitle: 'Official Directory Import Audit',
+      auditHeaders: ['Sheet', 'Row Number', 'Official ID', 'Full Name', 'Employee ID', 'Official Email', 'Status', 'Action', 'Reason'],
+      auditRows,
+    };
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-950">
+        Create university official records here, whether or not the person needs application login access. Link a user only when the official requires an account.
+      </div>
+      <GenericCRUD
+        type="Official"
+        apiPath="/api/officials"
+        fields={[
+          { key: 'official_code', label: 'Official ID', required: false, placeholder: 'Example: OFF-IQAC-001' },
+          { key: 'full_name', label: 'Full Name' },
+          { key: 'employee_id', label: 'Employee ID', required: false },
+          { key: 'email', label: 'Official Email', required: false },
+          {
+            key: 'linked_user_id',
+            label: 'Linked User Account',
+            type: 'select',
+            required: false,
+            emptyOptionLabel: 'No login account',
+            options: users.map(user => ({ value: user.id, label: `${user.full_name || user.email} - ${user.email}` })),
+            onChange: (nextData: any) => {
+              const selectedUser = users.find((user) => idsMatch(user.id, nextData.linked_user_id));
+              if (!selectedUser) return nextData;
+              return {
+                ...nextData,
+                full_name: selectedUser.full_name || '',
+                employee_id: selectedUser.employee_id || '',
+                email: selectedUser.email || '',
+              };
+            },
+          },
+          { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Inactive'] },
+          { key: 'remarks', label: 'Remarks', type: 'textarea', required: false, fullWidth: true },
+        ]}
+        prepareFormData={(item: any) => ({ ...item, linked_user_id: item.linked_user_id?.toString() || '' })}
+        prepareSubmitData={(data: any) => ({
+          ...data,
+          official_code: data.official_code?.toString().trim() || null,
+          employee_id: data.employee_id?.toString().trim() || null,
+          email: data.email?.toString().trim() || null,
+          linked_user_id: data.linked_user_id ? Number(data.linked_user_id) : null,
+          status: data.status || 'Active',
+          remarks: data.remarks?.toString().trim() || null,
+        })}
+        initialFormData={{ status: 'Active' }}
+        onDataChanged={refreshUsers}
+        onImport={handleImport}
+        templateConfig={{
+          headers: ['Official ID', 'Full Name', 'Employee ID', 'Official Email', 'Linked User Account', 'Status', 'Remarks'],
+          exampleRows: [{ 'Official ID': 'OFF-IQAC-001', 'Full Name': 'Dr. ABC', 'Employee ID': '', 'Official Email': '', 'Linked User Account': '', Status: 'Active', Remarks: 'Dean – IQAC; no login access required.' }],
+          instructions: ['Create an official even when no login account is needed.', 'Linked User Account is optional and is used only to connect an existing application user to this official record.', 'Use a unique Official ID, employee ID, or email where available.'],
+        }}
+      />
+    </div>
+  );
+}
+
 function OfficialResponsibilitiesManagement() {
   const location = useLocation();
   const [section, setSection] = useState<'leadership' | 'department'>('leadership');
-  const [users, setUsers] = useState<any[]>([]);
+  const [officials, setOfficials] = useState<any[]>([]);
   const [designations, setDesignations] = useState<any[]>([]);
   const [schools, setSchools] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
 
   const refreshLookups = async () => {
-    invalidateSharedLookupCache(['/api/users', '/api/personnel_designations', '/api/schools', '/api/departments']);
-    const [userData, designationData, schoolData, departmentData] = await fetchSharedLookupJsons(['/api/users', '/api/personnel_designations', '/api/schools', '/api/departments']);
-    setUsers(Array.isArray(userData) ? userData : []);
+    invalidateSharedLookupCache(['/api/officials', '/api/personnel_designations', '/api/schools', '/api/departments']);
+    const [officialData, designationData, schoolData, departmentData] = await fetchSharedLookupJsons(['/api/officials', '/api/personnel_designations', '/api/schools', '/api/departments']);
+    setOfficials(Array.isArray(officialData) ? officialData : []);
     setDesignations(Array.isArray(designationData) ? designationData : []);
     setSchools(Array.isArray(schoolData) ? schoolData : []);
     setDepartments(Array.isArray(departmentData) ? departmentData : []);
@@ -10112,27 +10643,60 @@ function OfficialResponsibilitiesManagement() {
     return normalized !== 'hod' && normalized !== 'head of department';
   });
   const fields = [
-    { key: 'user_id', label: 'Official / User', type: 'select', options: users.map(item => ({ value: item.id, label: `${item.name || item.username || item.email} (${item.role || 'No app role'})` })) },
-    { key: 'designation_id', label: 'Designation', type: 'select', options: assignableDesignations.filter(item => item.status === 'Active').map(item => ({ value: item.id, label: item.designation_name })) },
+    { key: 'official_id', label: 'Official', type: 'searchable-select', options: officials.filter(item => item.status === 'Active').map(item => ({ value: item.id, label: `${item.full_name}${item.employee_id ? ` — ${item.employee_id}` : ''}${item.email ? ` — ${item.email}` : ''}${item.linked_user_id ? ' (Login linked)' : ''}` })) },
+    { key: 'designation_id', label: 'Designation', type: 'searchable-select', options: assignableDesignations.filter(item => item.status === 'Active').map(item => ({ value: item.id, label: item.designation_name })) },
     { key: 'responsibility_title', label: 'Responsibility Title', required: false, placeholder: section === 'leadership' ? 'Example: Dean, School of Engineering' : 'Example: Lab In-charge' },
-    { key: 'scope_type', label: 'Responsibility Scope', type: 'select', options: section === 'leadership' ? ['University', 'School', 'Directorate', 'Centre', 'Unit'] : ['Department', 'Lab', 'Centre', 'Unit'] },
+    {
+      key: 'scope_type', label: 'Responsibility Scope', type: 'select', options: section === 'leadership' ? ['University', 'School', 'Directorate', 'Centre', 'Unit'] : ['Department', 'Lab', 'Centre', 'Unit'], resetKeys: ['school_id', 'department_id'],
+      onChange: (next: any, value: string) => {
+        if (value === 'University') return { ...next, scope_name: 'MBU', school_id: '', department_id: '' };
+        if (value === 'School') return { ...next, department_id: '' };
+        return next;
+      },
+    },
     { key: 'scope_name', label: 'Unit / Scope Name', required: false, placeholder: 'Example: School of Engineering' },
-    { key: 'school_id', label: 'School', type: 'select', required: false, options: [{ value: '', label: 'Not applicable' }, ...schools.map(item => ({ value: item.id, label: item.name }))] },
-    { key: 'department_id', label: 'Department', type: 'select', required: false, options: [{ value: '', label: 'Not applicable' }, ...departments.map(item => ({ value: item.id, label: item.name }))] },
+    {
+      key: 'school_id', label: 'School', type: 'searchable-select', required: false, emptyOptionLabel: 'Type to search School',
+      options: [{ value: '', label: 'Not applicable' }, ...schools.map(item => ({ value: item.id, label: item.name }))],
+      onChange: (next: any, value: string) => ({ ...next, school_id: value, department_id: next.school_id?.toString() === value?.toString() ? next.department_id : '' }),
+    },
+    {
+      key: 'department_id', label: 'Department', type: 'searchable-select', required: false, emptyOptionLabel: 'Type to search Department',
+      options: (context: any) => [{ value: '', label: 'Not applicable' }, ...departments
+        .filter(item => !context?.school_id || item.school_id?.toString() === context.school_id?.toString())
+        .map(item => ({ value: item.id, label: item.name }))],
+    },
     { key: 'effective_from', label: 'Effective From', type: 'date', required: false },
     { key: 'effective_to', label: 'Effective To', type: 'date', required: false },
     { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Acting', 'Relieved', 'Ended'] },
     { key: 'remarks', label: 'Remarks', type: 'textarea', required: false, fullWidth: true },
   ];
   const optionalId = (value: any) => value === '' || value == null ? null : Number(value);
+  const prepareAssignmentSubmitData = (data: any) => {
+    if (data.scope_type === 'School' && !data.school_id) {
+      throw new Error('Select a School when Responsibility Scope is School.');
+    }
+    if (data.scope_type === 'Department' && (!data.school_id || !data.department_id)) {
+      throw new Error('Select both School and Department when Responsibility Scope is Department.');
+    }
+    return {
+      ...data,
+      assignment_kind: assignmentKind,
+      user_id: null,
+      official_id: Number(data.official_id),
+      designation_id: Number(data.designation_id),
+      school_id: optionalId(data.school_id),
+      department_id: optionalId(data.department_id),
+    };
+  };
   const handleImport = async (rows: any[]) => {
     const activeDesignations = assignableDesignations.filter(item => item.status === 'Active');
     const entries = rows.map((row) => {
-      const officialValue = getImportValue(row, ['Official / User', 'Official', 'User']);
+      const officialValue = getImportValue(row, ['Official', 'Official / User', 'User']);
       const designationValue = getImportValue(row, ['Designation']);
       const schoolValue = getImportValue(row, ['School']);
       const departmentValue = getImportValue(row, ['Department']);
-      const official = users.find(item => [item.id, item.employee_id, item.email, item.full_name, item.name]
+      const official = officials.find(item => [item.id, item.official_code, item.employee_id, item.email, item.full_name]
         .some(value => normalizeLookupValue(value) === normalizeLookupValue(officialValue)));
       const designation = activeDesignations.find(item => normalizeLookupValue(item.designation_name) === normalizeLookupValue(designationValue));
       const school = schools.find(item => normalizeLookupValue(item.name) === normalizeLookupValue(schoolValue));
@@ -10141,7 +10705,7 @@ function OfficialResponsibilitiesManagement() {
       return {
         payload: {
           assignment_kind: assignmentKind,
-          user_id: Number(official.id),
+          official_id: Number(official.id),
           designation_id: Number(designation.id),
           responsibility_title: getImportValue(row, ['Responsibility Title'])?.toString().trim() || '',
           scope_type: getImportValue(row, ['Responsibility Scope'])?.toString().trim() || (section === 'leadership' ? 'University' : 'Department'),
@@ -10153,10 +10717,10 @@ function OfficialResponsibilitiesManagement() {
           status: getImportValue(row, ['Status'])?.toString().trim() || 'Active',
           remarks: getImportValue(row, ['Remarks'])?.toString().trim() || '',
         },
-        uniqueFieldGroups: [['user_id', 'designation_id', 'assignment_kind', 'scope_type', 'scope_name', 'effective_from']],
+        uniqueFieldGroups: [['official_id', 'designation_id', 'assignment_kind', 'scope_type', 'scope_name', 'effective_from']],
       };
     }).filter(Boolean) as BulkImportEntry[];
-    if (!entries.length) throw new Error('No valid rows found. Official / User must match an existing user and Designation must match an active Designation Catalog record.');
+    if (!entries.length) throw new Error('No valid rows found. Official must match an Official Directory record and Designation must match an active Designation Catalog record.');
     await upsertImportRecordsBulk('/api/official_responsibility_assignments', entries);
   };
 
@@ -10173,16 +10737,211 @@ function OfficialResponsibilitiesManagement() {
         apiPath="/api/official_responsibility_assignments"
         initialFormData={{ assignment_kind: assignmentKind, scope_type: section === 'leadership' ? 'University' : 'Department', status: 'Active' }}
         dataFilter={(item: any) => item.assignment_kind === assignmentKind}
-        prepareFormData={(item: any) => ({ ...item, user_id: item.user_id?.toString() || '', designation_id: item.designation_id?.toString() || '', school_id: item.school_id?.toString() || '', department_id: item.department_id?.toString() || '' })}
-        prepareSubmitData={(data: any) => ({ ...data, assignment_kind: assignmentKind, user_id: Number(data.user_id), designation_id: Number(data.designation_id), school_id: optionalId(data.school_id), department_id: optionalId(data.department_id) })}
+        prepareFormData={(item: any) => ({ ...item, official_id: item.official_id?.toString() || '', designation_id: item.designation_id?.toString() || '', school_id: item.school_id?.toString() || '', department_id: item.department_id?.toString() || '' })}
+        prepareSubmitData={prepareAssignmentSubmitData}
         onDataChanged={refreshLookups}
         onImport={handleImport}
         templateConfig={{
-          headers: ['Official / User', 'Designation', 'Responsibility Title', 'Responsibility Scope', 'Unit / Scope Name', 'School', 'Department', 'Effective From', 'Effective To', 'Status', 'Remarks'],
+          headers: ['Official', 'Designation', 'Responsibility Title', 'Responsibility Scope', 'Unit / Scope Name', 'School', 'Department', 'Effective From', 'Effective To', 'Status', 'Remarks'],
           exampleRows: [section === 'leadership'
-            ? { 'Official / User': 'vice.chancellor@mbu.asia', Designation: 'Vice Chancellor', 'Responsibility Title': 'Vice Chancellor', 'Responsibility Scope': 'University', 'Unit / Scope Name': 'MBU', School: '', Department: '', 'Effective From': '2026-07-01', 'Effective To': '', Status: 'Active', Remarks: '' }
-            : { 'Official / User': 'faculty@mbu.asia', Designation: 'Professor', 'Responsibility Title': 'Lab In-charge', 'Responsibility Scope': 'Lab', 'Unit / Scope Name': 'Computer Lab 1', School: 'School of Computing', Department: 'Department of Computer Science and Engineering', 'Effective From': '2026-07-01', 'Effective To': '', Status: 'Active', Remarks: '' }],
-          instructions: ['Official / User can be an existing email address, employee ID, full name, or user ID.', 'Designation must already be active in the Designation Catalog. HOD assignments are managed separately in HOD Assignments.', 'School and Department are optional, but supplied names must already exist. Dates must use YYYY-MM-DD.'],
+            ? { Official: 'Dr. Raman', Designation: 'Vice Chancellor', 'Responsibility Title': 'Vice Chancellor', 'Responsibility Scope': 'University', 'Unit / Scope Name': 'MBU', School: '', Department: '', 'Effective From': '2026-07-01', 'Effective To': '', Status: 'Active', Remarks: '' }
+            : { Official: 'Dr. ABC', Designation: 'Professor', 'Responsibility Title': 'Lab In-charge', 'Responsibility Scope': 'Lab', 'Unit / Scope Name': 'Computer Lab 1', School: 'School of Computing', Department: 'Department of Computer Science and Engineering', 'Effective From': '2026-07-01', 'Effective To': '', Status: 'Active', Remarks: '' }],
+          instructions: ['Official can be an Official ID, employee ID, email address, or full name from Official Directory. A login account is not required.', 'Designation must already be active in the Designation Catalog. HOD assignments are managed separately in HOD Assignments.', 'School and Department are optional, but supplied names must already exist. Dates must use YYYY-MM-DD.'],
+        }}
+      />
+    </div>
+  );
+}
+
+function HODManagement() {
+  const [officials, setOfficials] = useState<any[]>([]);
+  const [designations, setDesignations] = useState<any[]>([]);
+  const [schools, setSchools] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<any[]>([]);
+  const [spaceAssignments, setSpaceAssignments] = useState<any[]>([]);
+  const [buildings, setBuildings] = useState<any[]>([]);
+  const [blocks, setBlocks] = useState<any[]>([]);
+  const [floors, setFloors] = useState<any[]>([]);
+  const [rooms, setRooms] = useState<any[]>([]);
+
+  const refreshLookups = async () => {
+    invalidateSharedLookupCache(['/api/officials', '/api/personnel_designations', '/api/schools', '/api/departments', '/api/space_assignments', '/api/buildings', '/api/blocks', '/api/floors', '/api/rooms']);
+    const [officialData, designationData, schoolData, departmentData, spaceData, buildingData, blockData, floorData, roomData] = await fetchSharedLookupJsons(['/api/officials', '/api/personnel_designations', '/api/schools', '/api/departments', '/api/space_assignments', '/api/buildings', '/api/blocks', '/api/floors', '/api/rooms']);
+    setOfficials(Array.isArray(officialData) ? officialData : []);
+    setDesignations(Array.isArray(designationData) ? designationData : []);
+    setSchools(Array.isArray(schoolData) ? schoolData : []);
+    setDepartments(Array.isArray(departmentData) ? departmentData : []);
+    setSpaceAssignments(Array.isArray(spaceData) ? spaceData : []);
+    setBuildings(Array.isArray(buildingData) ? buildingData : []);
+    setBlocks(Array.isArray(blockData) ? blockData : []);
+    setFloors(Array.isArray(floorData) ? floorData : []);
+    setRooms(Array.isArray(roomData) ? roomData : []);
+  };
+  useEffect(() => { void refreshLookups(); }, []);
+
+  const hodDesignation = designations.find(item => {
+    const name = item?.designation_name?.toString().trim().toLowerCase().replace(/\./g, '');
+    return item?.status === 'Active' && (name === 'hod' || name === 'head of department');
+  });
+  const getOfficeAllocationDisplay = (assignment: any) => {
+    const space = spaceAssignments.find(item =>
+      idsMatch(item.official_id, assignment.official_id)
+      && (item.status || 'Active') === 'Active'
+    );
+    if (!space) return <span className="inline-flex rounded-full bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700">Not assigned</span>;
+    const room = rooms.find(item => idsMatch(item.id, space.room_id));
+    const floor = floors.find(item => idsMatch(item.id, space.floor_id || room?.floor_id));
+    const block = blocks.find(item => idsMatch(item.id, space.block_id || floor?.block_id));
+    const building = buildings.find(item => idsMatch(item.id, space.building_id || block?.building_id));
+    const location = [
+      building?.name,
+      block ? getBlockDisplayLabel(block, building) : '',
+      floor ? getFloorName(floor.floor_number) : '',
+      room ? getRoomDisplayLabel(room, rooms) : (space.scope_type || 'Assigned space'),
+    ].filter(Boolean).join(' · ');
+    return <span className="inline-flex max-w-72 rounded-full bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-700" title={location}>Allocated: {location}</span>;
+  };
+  const getActiveHodOfficeAssignment = (assignment: any) => spaceAssignments.find(item =>
+    idsMatch(item.official_id, assignment.official_id)
+    && (item.status || 'Active') === 'Active'
+  );
+  const getHodOfficeAction = (assignment: any) => {
+    const official = officials.find(item => idsMatch(item.id, assignment.official_id));
+    if (!official) return null;
+    const existingOffice = getActiveHodOfficeAssignment(assignment);
+    const params = new URLSearchParams({ officialId: official.id.toString() });
+    if (!existingOffice) params.set('officeAction', 'create');
+    return (
+      <Link
+        to={`/space-assignments?${params.toString()}`}
+        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-700 transition-colors hover:bg-indigo-100"
+        title={existingOffice ? `Manage ${official.full_name}'s office assignment` : `Assign an office to ${official.full_name}`}
+      >
+        <DoorOpen size={14} />
+        {existingOffice ? 'Manage Office' : 'Assign Office'}
+      </Link>
+    );
+  };
+  const fields = [
+    {
+      key: 'official_id', label: 'Official', type: 'searchable-select',
+      options: officials.filter(item => item.status === 'Active').map(item => ({
+        value: item.id,
+        label: `${item.full_name}${item.employee_id ? ` — ${item.employee_id}` : ''}${item.email ? ` — ${item.email}` : ''}${item.linked_user_id ? ' (Login linked)' : ' (No login)'}`,
+      })),
+    },
+    { key: 'designation_id', label: 'Designation', type: 'select', options: hodDesignation ? [{ value: hodDesignation.id, label: hodDesignation.designation_name }] : [], disabled: true },
+    { key: 'scope_type', label: 'Responsibility Scope', type: 'select', options: ['Department'], disabled: true },
+    {
+      key: 'school_id', label: 'School', type: 'searchable-select',
+      options: schools.map(item => ({ value: item.id, label: item.name })),
+      onChange: (next: any, value: string) => ({ ...next, school_id: value, department_id: '' }),
+    },
+    {
+      key: 'department_id', label: 'Department', type: 'searchable-select',
+      options: (formData: any) => departments
+        .filter(item => !formData?.school_id || idsMatch(item.school_id, formData.school_id))
+        .map(item => ({ value: item.id, label: item.name })),
+    },
+    { key: 'hod_office_assignment', label: 'HOD Office / Space', tableOnly: true, render: getOfficeAllocationDisplay },
+    { key: 'effective_from', label: 'Effective From', type: 'date', required: false },
+    { key: 'effective_to', label: 'Effective To', type: 'date', required: false },
+    { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Acting', 'Relieved', 'Ended'] },
+    { key: 'remarks', label: 'Remarks', type: 'textarea', required: false, fullWidth: true },
+  ];
+  const handleImport = async (rows: any[], reportProgress?: ImportProgressReporter): Promise<ImportAuditResult> => {
+    if (!hodDesignation) throw new Error('Create and activate the HOD designation in Designation Catalog first.');
+    const auditRows: ImportAuditRow[] = [];
+    const cache = createImportUpsertCache();
+    let created = 0;
+    let updated = 0;
+    let failed = 0;
+    for (const [index, row] of rows.entries()) {
+      const officialValue = getImportValue(row, ['Official', 'Official ID', 'Employee ID', 'Email'])?.toString().trim() || '';
+      const schoolValue = getImportValue(row, ['School', 'Primary School'])?.toString().trim() || '';
+      const departmentValue = getImportValue(row, ['Department', 'Primary Department'])?.toString().trim() || '';
+      const auditBase = { Sheet: row.__sheetName || 'Template', 'Row Number': row.__rowNumber || index + 2, Official: officialValue, School: schoolValue, Department: departmentValue };
+      const official = officials.find(item => [item.id, item.official_code, item.employee_id, item.email, item.full_name]
+        .some(value => normalizeLookupValue(value) === normalizeLookupValue(officialValue)));
+      const school = schools.find(item => normalizeLookupValue(item.name) === normalizeLookupValue(schoolValue));
+      const department = departments.find(item => normalizeLookupValue(item.name) === normalizeLookupValue(departmentValue));
+      if (!official || !school || !department || !idsMatch(department.school_id, school.id)) {
+        const reason = !official ? 'Official was not found in Official Directory.' : !school ? 'School was not found.' : !department ? 'Department was not found.' : 'Department does not belong to the selected School.';
+        auditRows.push({ ...auditBase, Status: 'Failed', Action: 'Validation', Reason: reason });
+        failed += 1;
+        reportProgress?.({ completed: index + 1, total: rows.length, status: `Validated ${index + 1} of ${rows.length} rows` });
+        continue;
+      }
+      const payload = {
+        assignment_kind: 'HOD', user_id: null, official_id: Number(official.id), designation_id: Number(hodDesignation.id),
+        responsibility_title: 'HOD', scope_type: 'Department', scope_name: department.name,
+        school_id: Number(school.id), department_id: Number(department.id),
+        effective_from: getImportValue(row, ['Effective From'])?.toString().trim() || null,
+        effective_to: getImportValue(row, ['Effective To'])?.toString().trim() || null,
+        status: getImportValue(row, ['Status'])?.toString().trim() || 'Active',
+        remarks: getImportValue(row, ['Remarks'])?.toString().trim() || '',
+      };
+      try {
+        const saved = await upsertImportRecord('/api/official_responsibility_assignments', payload, [['official_id', 'department_id', 'assignment_kind', 'effective_from']], cache);
+        const action = saved.__importAction === 'updated' ? 'Updated' : 'Created';
+        if (action === 'Updated') updated += 1; else created += 1;
+        auditRows.push({ ...auditBase, Status: action, Action: `${action} HOD assignment`, Reason: '' });
+      } catch (error: any) {
+        failed += 1;
+        auditRows.push({ ...auditBase, Status: 'Failed', Action: 'Import', Reason: error?.message || 'Unable to save HOD assignment.' });
+      }
+      reportProgress?.({ completed: index + 1, total: rows.length, status: `Saved ${index + 1} of ${rows.length} HOD assignments` });
+    }
+    return {
+      message: `HOD Assignment import complete: ${created} created, ${updated} updated, ${failed} failed.`,
+      auditTitle: 'HOD Assignment Import Audit',
+      auditHeaders: ['Sheet', 'Row Number', 'Official', 'School', 'Department', 'Status', 'Action', 'Reason'],
+      auditRows,
+      summary: { totalRowsRead: rows.length, validRows: rows.length - failed, created, updated, skipped: 0, failed },
+    };
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-950">
+        Assign an existing Official Directory record as HOD of a department. This does not create a login account or manage passwords. Create a User account only when the HOD needs application access.
+      </div>
+      {!hodDesignation && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Create and activate the <strong>HOD</strong> designation in Designation Catalog before creating HOD assignments.
+        </div>
+      )}
+      <GenericCRUD
+        type="HOD Assignment"
+        fields={fields}
+        apiPath="/api/official_responsibility_assignments"
+        initialFormData={{ assignment_kind: 'HOD', designation_id: hodDesignation?.id?.toString() || '', scope_type: 'Department', status: 'Active' }}
+        dataFilter={(item: any) => item.assignment_kind === 'HOD'}
+        prepareFormData={(item: any) => ({ ...item, official_id: item.official_id?.toString() || '', designation_id: hodDesignation?.id?.toString() || item.designation_id?.toString() || '', school_id: item.school_id?.toString() || '', department_id: item.department_id?.toString() || '', scope_type: 'Department' })}
+        prepareSubmitData={(data: any) => {
+          if (!hodDesignation) throw new Error('Create and activate the HOD designation in Designation Catalog first.');
+          if (!data.official_id || !data.school_id || !data.department_id) throw new Error('Select an Official, School, and Department.');
+          const department = departments.find(item => idsMatch(item.id, data.department_id));
+          if (!department || !idsMatch(department.school_id, data.school_id)) throw new Error('Select a Department that belongs to the selected School.');
+          return {
+            ...data,
+            assignment_kind: 'HOD',
+            official_id: Number(data.official_id),
+            user_id: null,
+            designation_id: Number(hodDesignation.id),
+            scope_type: 'Department',
+            scope_name: department.name,
+            school_id: Number(data.school_id),
+            department_id: Number(data.department_id),
+          };
+        }}
+        onDataChanged={refreshLookups}
+        onImport={handleImport}
+        rowActions={getHodOfficeAction}
+        templateConfig={{
+          headers: ['Official', 'School', 'Department', 'Effective From', 'Effective To', 'Status', 'Remarks'],
+          exampleRows: [{ Official: 'OFF-CSE-001', School: 'School of Computing', Department: 'Department of Computer Science and Engineering', 'Effective From': '2026-07-01', 'Effective To': '', Status: 'Active', Remarks: '' }],
+          instructions: ['Create the Official Directory record first. The official does not need a login account.', 'School and Department must already exist, and the Department must belong to the selected School.', 'HOD application access and passwords are managed only in User Management, after linking the official to a User account.'],
         }}
       />
     </div>
@@ -14463,9 +15222,18 @@ function BatchRoomAllocationManagement() {
 
   const isRoomLinkedToDepartment = (roomId: unknown, departmentId: unknown, semesterValue?: unknown) => {
     if (!roomId || !departmentId) return false;
+    const department = sortedDepartments.find(entry => idsMatch(entry.id, departmentId));
+    if (!department) return false;
     const matchingAllocations = departmentAllocations.filter(allocation =>
       idsMatch(allocation.room_id, roomId) &&
-      idsMatch(allocation.department_id, departmentId)
+      (
+        idsMatch(allocation.department_id, departmentId) ||
+        (
+          !allocation.department_id &&
+          idsMatch(allocation.school_id, department.school_id) &&
+          allocation.mapping_mode === 'Common School Resource'
+        )
+      )
     );
     if (matchingAllocations.length === 0) return false;
 
@@ -15092,6 +15860,33 @@ function BatchRoomAllocationManagement() {
     return payload;
   };
 
+  const submitDepartmentMapping = async (payload: any, _formData: any, editingItem: any) => {
+    if (editingItem) {
+      return apiJson(`/api/department_allocations/${editingItem.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    }
+    const entries = Array.isArray(payload?.__bulk_entries) ? payload.__bulk_entries : [];
+    if (entries.length === 0) throw new Error('No Department Room Mapping records were prepared.');
+    const results = await upsertImportRecordsBulk('/api/department_allocations', entries);
+    const failures = results.filter((result: any) => !result?.ok);
+    const created = results.filter((result: any) => result?.action === 'created').length;
+    const updated = results.filter((result: any) => result?.action === 'updated').length;
+    if (failures.length > 0) {
+      const reasons = failures
+        .map((result: any) => result?.error || 'Server validation failed')
+        .filter((reason: string, index: number, all: string[]) => all.indexOf(reason) === index)
+        .slice(0, 3)
+        .join('\n• ');
+      alert(`Department Room Mapping completed with results: ${created} created, ${updated} updated, ${failures.length} failed.\n\nFailed reason(s):\n• ${reasons}`);
+    } else {
+      alert(`Department Room Mapping saved: ${created} created${updated ? `, ${updated} updated` : ''}.`);
+    }
+    return results[0]?.record || {};
+  };
+
   return (
     <div className="space-y-6">
       {isHodUser && (
@@ -15328,6 +16123,7 @@ function BatchRoomAllocationManagement() {
         }}
         prepareFormData={prepareFormData}
         prepareSubmitData={prepareSubmitData}
+        submitOverride={isDepartmentMappingMode ? submitDepartmentMapping : undefined}
         enableServerPagination
         serverSearchFields={['allocation_id', 'program', 'batch', 'specialization', 'academic_year', 'year_of_study', 'semester', 'allocation_mode', 'allocation_pattern', 'split_group_id', 'room_type', 'notes']}
         serverSortKey="start_date"
@@ -15964,6 +16760,12 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
     calendar?.start_date && calendar?.end_date ? `${formatDisplayDate(calendar.start_date)} to ${formatDisplayDate(calendar.end_date)}` : '',
   ].filter(Boolean).join(' - ');
 
+  const getDepartmentCalendarCandidates = (departmentId: unknown, semester: unknown) => academicCalendars
+    .filter((calendar: any) => (calendar?.status || 'Active') !== 'Completed')
+    .filter((calendar: any) => idsMatch(calendar?.department_id, departmentId))
+    .filter((calendar: any) => !semester || normalizeSemester(calendar?.semester) === normalizeSemester(semester))
+    .sort((left: any, right: any) => (right?.start_date || '').localeCompare(left?.start_date || ''));
+
   const getAcademicCalendarOptions = (formData: any) => academicCalendars
     .filter((calendar: any) =>
       (calendar?.status || 'Active') !== 'Completed' || idsMatch(calendar?.id, formData?.academic_calendar_id)
@@ -15972,6 +16774,79 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
     .filter((calendar: any) => !isDepartmentMappingMode || !formData?.department_id || idsMatch(calendar?.department_id, formData.department_id))
     .sort((left: any, right: any) => (right?.start_date || '').localeCompare(left?.start_date || ''))
     .map((calendar: any) => ({ value: calendar.id, label: getAcademicCalendarLabel(calendar) }));
+
+  const getSelectedIds = (value: unknown) => value?.toString().split(',')
+    .map((entry: string) => entry.trim())
+    .filter(Boolean) || [];
+
+  const getBulkDepartmentTargets = (formData: any) => {
+    const selectedSchoolIds = getSelectedIds(formData.school_ids);
+    const isCommonSchoolResource = formData.mapping_mode === 'Common School Resource';
+    if (isCommonSchoolResource) {
+      return selectedSchoolIds.map((schoolId) => ({
+        school: scopedSchools.find((school: any) => idsMatch(school.id, schoolId)),
+        department: null,
+      })).filter((target: any) => !!target.school);
+    }
+    const schoolDepartments = sortedDepartments.filter((department: any) =>
+      selectedSchoolIds.some((schoolId) => idsMatch(department.school_id, schoolId))
+    );
+    const selectedDepartmentIds = getSelectedIds(formData.department_ids);
+    const departmentsForScope = formData.department_scope === 'All departments'
+      ? schoolDepartments
+      : schoolDepartments.filter((department: any) => selectedDepartmentIds.some((departmentId) => idsMatch(department.id, departmentId)));
+    return departmentsForScope.map((department: any) => ({
+      school: scopedSchools.find((school: any) => idsMatch(school.id, department.school_id)),
+      department,
+    })).filter((target: any) => !!target.school);
+  };
+
+  const getBulkMappingPreview = (formData: any) => {
+    const semester = normalizeSemester(formData.semester);
+    const room = rooms.find((item: any) => idsMatch(item.id, formData.room_id));
+    return getBulkDepartmentTargets(formData).map(({ school, department }: any) => {
+      const calendarCandidates = department ? getDepartmentCalendarCandidates(department.id, semester) : [];
+      const calendar = calendarCandidates.length === 1 ? calendarCandidates[0] : null;
+      const hasHodRoom = room && semester && hodRoomAllocations.some((allocation: any) =>
+        (!isScopedHodUser || idsMatch(allocation.hod_user_id, user?.id))
+        && idsMatch(allocation.school_id, school.id)
+        && idsMatch(allocation.room_id, room.id)
+        && normalizeSemesterValue(allocation.semester, '') === normalizeSemesterValue(semester, '')
+      );
+      const problem = !semester
+        ? 'Select Semester Type'
+        : !room
+          ? 'Select Room'
+          : !hasHodRoom
+            ? 'Room is not in the HOD allocation for this school and semester'
+            : department && calendarCandidates.length === 0
+              ? 'Academic Calendar missing'
+              : department && calendarCandidates.length > 1
+                ? 'Multiple matching Academic Calendars'
+                : '';
+      return { school, department, calendar, problem };
+    });
+  };
+
+  const renderBulkMappingPreview = (formData: any) => {
+    const previewRows = getBulkMappingPreview(formData);
+    if (previewRows.length === 0) {
+      return <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">Select a school and department scope to preview mappings.</p>;
+    }
+    return <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3">
+      {previewRows.map((row: any) => (
+        <div key={`${row.school.id}-${row.department?.id || 'common'}`} className="flex items-start justify-between gap-3 text-xs">
+          <span className="min-w-0 text-slate-700">
+            <b>{row.department?.name || `${row.school.name} — all departments`}</b>
+            <span className="block text-slate-500">{row.calendar ? getAcademicCalendarLabel(row.calendar) : row.department ? 'Calendar not resolved' : 'School-wide resource; department calendar applies during batch allocation'}</span>
+          </span>
+          <span className={cn('shrink-0 font-bold', row.problem ? 'text-rose-600' : 'text-emerald-700')}>
+            {row.problem || 'Ready'}
+          </span>
+        </div>
+      ))}
+    </div>;
+  };
 
   const baseFields = [
     {
@@ -16062,17 +16937,120 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
 
   const fields = isDepartmentMappingMode
     ? [
-        baseFields[0],
-        baseFields[1],
+        {
+          key: 'mapping_mode',
+          label: 'Mapping Mode',
+          type: 'select',
+          options: ['Exclusive', 'Shared', 'Priority', 'Temporary', 'Common School Resource'],
+          resetKeys: ['department_id', 'academic_calendar_id', 'semester', 'room_id'],
+          formOnly: true,
+          required: false,
+        },
+        {
+          key: 'school_ids',
+          label: 'Schools',
+          type: 'select',
+          multiple: true,
+          show: (_formData: any, editingItem: any) => !editingItem,
+          options: schoolOptions,
+          resetKeys: ['department_ids', 'room_id'],
+        },
+        {
+          key: 'department_scope',
+          label: 'Department Scope',
+          type: 'select',
+          show: (formData: any, editingItem: any) => !editingItem && formData.mapping_mode !== 'Common School Resource',
+          options: ['All departments', 'Selected departments'],
+          initialValue: 'Selected departments',
+          resetKeys: ['department_ids', 'room_id'],
+        },
+        {
+          key: 'department_ids',
+          label: 'Departments',
+          type: 'select',
+          multiple: true,
+          show: (formData: any, editingItem: any) => !editingItem && formData.mapping_mode !== 'Common School Resource' && formData.department_scope !== 'All departments',
+          options: (formData: any) => sortedDepartments
+            .filter((department: any) => getSelectedIds(formData.school_ids).some((schoolId) => idsMatch(department.school_id, schoolId)))
+            .map((department: any) => ({ value: department.id, label: `${department.name} — ${scopedSchools.find((school: any) => idsMatch(school.id, department.school_id))?.name || 'School'}` })),
+          resetKeys: ['room_id'],
+        },
+        {
+          ...baseFields[1],
+          show: (_formData: any, editingItem: any) => !!editingItem,
+          resetKeys: ['department_id', 'academic_calendar_id', 'semester', 'room_id'],
+          formOnly: true,
+        },
+        { key: 'mapping_mode', label: 'Mapping Mode', tableOnly: true, render: (item: any) => item?.mapping_mode || 'Shared' },
+        {
+          key: 'school_id',
+          label: 'School',
+          tableOnly: true,
+          render: (item: any) => scopedSchools.find((school: any) => idsMatch(school.id, item?.school_id))?.name || 'Unknown',
+        },
         {
           key: 'department_id',
           label: 'Department',
           type: 'select',
+          show: (formData: any, editingItem: any) => !!editingItem && formData.mapping_mode !== 'Common School Resource',
+          formOnly: true,
+          resetKeys: ['academic_calendar_id', 'semester', 'room_id'],
           options: (formData: any) => sortedDepartments
             .filter(d => !formData.school_id || idsMatch(d.school_id, formData.school_id))
             .map(d => ({ value: d.id, label: d.name })),
+          onChange: (nextData: any, departmentId: string) => {
+            const department = sortedDepartments.find((item: any) => idsMatch(item.id, departmentId));
+            const candidates = getDepartmentCalendarCandidates(departmentId, '');
+            const calendar = candidates.length === 1 ? candidates[0] : null;
+            return {
+              ...nextData,
+              department_id: departmentId,
+              school_id: department?.school_id?.toString?.() || nextData.school_id || '',
+              academic_calendar_id: calendar?.id?.toString?.() || '',
+              semester: calendar ? normalizeSemester(calendar.semester) : '',
+              room_id: '',
+            };
+          },
         },
-        ...baseFields.slice(2),
+        {
+          key: 'department_id',
+          label: 'Department',
+          tableOnly: true,
+          render: (item: any) => item?.mapping_mode === 'Common School Resource'
+            ? 'All departments in this school'
+            : sortedDepartments.find(entry => idsMatch(entry.id, item?.department_id))?.name || 'Unknown',
+        },
+        {
+          ...baseFields[0],
+          label: 'Academic Calendar',
+          show: (formData: any, editingItem: any) => !!editingItem && formData.mapping_mode !== 'Common School Resource',
+          disabled: (formData: any) => !formData.department_id,
+          options: (formData: any) => getDepartmentCalendarCandidates(formData.department_id, '')
+            .map((calendar: any) => ({ value: calendar.id, label: getAcademicCalendarLabel(calendar) })),
+          formOnly: true,
+        },
+        {
+          key: 'academic_calendar_id',
+          label: 'Academic Calendar',
+          tableOnly: true,
+          render: (item: any) => {
+            const calendar = academicCalendars.find((entry: any) => idsMatch(entry.id, item?.academic_calendar_id));
+            return calendar ? getAcademicCalendarLabel(calendar) : item?.mapping_mode === 'Common School Resource' ? 'School-wide resource' : 'Not linked';
+          },
+        },
+        {
+          ...baseFields[2],
+          resetKeys: ['academic_calendar_id', 'room_id'],
+        },
+        {
+          key: 'calendar_resolution_preview',
+          label: 'Academic Calendar Resolution / Mapping Preview',
+          fullWidth: true,
+          formOnly: true,
+          show: (_formData: any, editingItem: any) => !editingItem,
+          renderForm: renderBulkMappingPreview,
+        },
+        ...baseFields.slice(3),
         {
           key: 'room_type',
           label: 'Room Type',
@@ -16111,6 +17089,32 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
           tableOnly: true,
           render: (item: any) => item?.capacity || 'Unknown',
         },
+        {
+          key: 'priority_level',
+          label: 'Priority Level',
+          type: 'number',
+          show: (formData: any) => formData.mapping_mode === 'Priority',
+          formOnly: true,
+          required: false,
+          placeholder: '1 is highest priority',
+        },
+        {
+          key: 'start_date',
+          label: 'Start Date',
+          type: 'date',
+          show: (formData: any) => formData.mapping_mode === 'Temporary',
+          formOnly: true,
+          required: false,
+        },
+        {
+          key: 'end_date',
+          label: 'End Date',
+          type: 'date',
+          show: (formData: any) => formData.mapping_mode === 'Temporary',
+          formOnly: true,
+          required: false,
+        },
+        { key: 'priority_level', label: 'Priority', tableOnly: true, render: (item: any) => item?.mapping_mode === 'Priority' ? item?.priority_level || '-' : '-' },
         { key: 'status', label: 'Lifecycle Status', tableOnly: true, render: (item: any) => item?.status || 'Legacy active' },
         { key: 'start_date', label: 'Start Date', tableOnly: true, render: (item: any) => formatDisplayDate(item?.start_date) || '-' },
         { key: 'end_date', label: 'End Date', tableOnly: true, render: (item: any) => formatDisplayDate(item?.end_date) || '-' },
@@ -16257,6 +17261,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
       };
       if (isDepartmentMappingMode) {
         auditBase.Department = row['Department'] || '';
+        auditBase['Academic Calendar'] = getImportValue(row, ['Academic Calendar', 'Calendar']) || '';
       } else {
         auditBase.HOD = getImportValue(row, ['HOD', 'Assigned HOD', 'Employee ID', 'Email']) || '';
       }
@@ -16277,12 +17282,33 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
       }
 
       if (isDepartmentMappingMode) {
-        if (!department) {
+        const mappingMode = getImportValue(row, ['Mapping Mode'])?.toString().trim() || 'Shared';
+        const isCommonSchoolResource = mappingMode === 'Common School Resource';
+        if (!department && !isCommonSchoolResource) {
           auditRows.push({ ...auditBase, Status: 'Skipped', Reason: `Department "${row['Department'] || ''}" not found in school` });
           return;
         }
-        if (isScopedHodUser && !assignedHodDepartmentIds.some((departmentId) => idsMatch(departmentId, department.id))) {
+        if (isScopedHodUser && department && !assignedHodDepartmentIds.some((departmentId) => idsMatch(departmentId, department.id))) {
           auditRows.push({ ...auditBase, Status: 'Skipped', Reason: `Department "${department.name}" is not assigned to this HOD` });
+          return;
+        }
+        const suppliedCalendar = normalizeLookupValue(getImportValue(row, ['Academic Calendar', 'Calendar']));
+        const matchingCalendars = isCommonSchoolResource
+          ? []
+          : getDepartmentCalendarCandidates(department.id, semester)
+            .filter((calendar: any) => !suppliedCalendar || [
+              calendar.calendar_id,
+              calendar.title,
+              getAcademicCalendarLabel(calendar),
+            ].some((value: any) => normalizeLookupValue(value) === suppliedCalendar));
+        if (!isCommonSchoolResource && matchingCalendars.length !== 1) {
+          auditRows.push({
+            ...auditBase,
+            Status: 'Skipped',
+            Reason: matchingCalendars.length === 0
+              ? `No active ${semester} academic calendar found for ${department.name}`
+              : `More than one ${semester} academic calendar matches ${department.name}; specify Academic Calendar in the import file`,
+          });
           return;
         }
         const linkedHodRoom = hodRoomAllocations.find((allocation: any) =>
@@ -16313,13 +17339,18 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
         validEntries.push({
           payload: {
             school_id: school.id,
-            department_id: department.id,
+            department_id: isCommonSchoolResource ? null : department?.id,
+            academic_calendar_id: isCommonSchoolResource ? null : matchingCalendars[0].id,
             room_id: room.id,
             semester,
             room_type: room.room_type,
             capacity,
+            mapping_mode: mappingMode,
+            priority_level: getImportValue(row, ['Priority Level'])?.toString().trim() || null,
+            start_date: getImportValue(row, ['Start Date'])?.toString().trim() || null,
+            end_date: getImportValue(row, ['End Date'])?.toString().trim() || null,
           },
-          uniqueFieldGroups: [['room_id', 'department_id', 'semester']],
+          uniqueFieldGroups: [['room_id', 'school_id', 'department_id', 'semester']],
         });
       } else {
         const hodUser = resolveHodForImport(school.id, getImportValue(row, ['HOD', 'Assigned HOD', 'Employee ID', 'Email']));
@@ -16346,7 +17377,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
     const skippedCount = auditRows.filter(r => r['Status'] === 'Skipped').length;
     const apiPath = isDepartmentMappingMode ? '/api/department_allocations' : '/api/hod_room_allocations';
     const auditHeaders = isDepartmentMappingMode
-      ? ['Row', 'School', 'Department', 'Room', SEMESTER_TYPE_LABEL, 'Status', 'Reason']
+      ? ['Row', 'School', 'Department', 'Academic Calendar', 'Room', SEMESTER_TYPE_LABEL, 'Status', 'Reason']
       : ['Row', 'School', 'HOD', 'Room', SEMESTER_TYPE_LABEL, 'Status', 'Reason'];
 
     if (validEntries.length === 0) {
@@ -16414,22 +17445,90 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
     };
   };
 
-  const prepareSubmitData = (data: any) => {
+  const prepareSubmitData = (data: any, editingItem: any) => {
     const payload = { ...data };
     const room = rooms.find(r => r.id?.toString() === payload.room_id?.toString());
     if (!payload.semester) throw new Error(`${SEMESTER_TYPE_LABEL} is required.`);
     if (!room) throw new Error('Please select a valid room.');
 
+    if (isDepartmentMappingMode && !editingItem) {
+      const previewRows = getBulkMappingPreview(payload);
+      if (previewRows.length === 0) throw new Error('Select at least one School and Department, or select a School for Common School Resource.');
+      const invalidPreviewRows = previewRows.filter((row: any) => !!row.problem);
+      let savablePreviewRows = previewRows;
+      if (invalidPreviewRows.length > 0) {
+        const canSkipCalendarProblems = invalidPreviewRows.every((row: any) =>
+          row.problem === 'Academic Calendar missing' || row.problem === 'Multiple matching Academic Calendars'
+        );
+        const validPreviewRows = previewRows.filter((row: any) => !row.problem);
+        if (canSkipCalendarProblems && validPreviewRows.length > 0 && confirm(
+          `${invalidPreviewRows.length} mapping(s) cannot be created because their department calendar is missing or ambiguous. Create the remaining ${validPreviewRows.length} valid mapping(s) only?`
+        )) {
+          savablePreviewRows = validPreviewRows;
+        } else {
+          const invalidPreview = invalidPreviewRows[0];
+          const targetName = invalidPreview.department?.name || invalidPreview.school?.name || 'Selected target';
+          throw new Error(`${targetName}: ${invalidPreview.problem}.`);
+        }
+      }
+      const requiredCapacity = parseInt(payload.capacity, 10) || 0;
+      if (requiredCapacity <= 0) throw new Error('Required capacity must be greater than zero.');
+      if (requiredCapacity > room.capacity) throw new Error(`Room ${room.room_number} capacity is ${room.capacity}, but required capacity is ${requiredCapacity}.`);
+      if (payload.mapping_mode === 'Priority' && (!Number.isInteger(Number(payload.priority_level)) || Number(payload.priority_level) < 1)) {
+        throw new Error('Priority Level must be a whole number of 1 or greater for a Priority mapping.');
+      }
+      if (payload.mapping_mode === 'Temporary' && (!payload.start_date || !payload.end_date)) {
+        throw new Error('Temporary mappings require both Start Date and End Date.');
+      }
+      const entries = savablePreviewRows.map((row: any) => ({
+        payload: {
+          school_id: row.school.id,
+          department_id: row.department?.id || null,
+          academic_calendar_id: row.calendar?.id || null,
+          room_id: room.id,
+          semester: payload.semester,
+          room_type: room.room_type,
+          capacity: requiredCapacity,
+          mapping_mode: payload.mapping_mode || 'Shared',
+          priority_level: payload.mapping_mode === 'Priority' ? Number(payload.priority_level) : null,
+          start_date: payload.mapping_mode === 'Temporary' ? payload.start_date : null,
+          end_date: payload.mapping_mode === 'Temporary' ? payload.end_date : null,
+        },
+        uniqueFieldGroups: [['room_id', 'school_id', 'department_id', 'semester', 'academic_calendar_id']],
+      }));
+      return { __bulk_entries: entries };
+    }
+
     if (isDepartmentMappingMode) {
-      if (!payload.department_id) throw new Error('Department is required.');
+      const isCommonSchoolResource = payload.mapping_mode === 'Common School Resource';
+      if (!isCommonSchoolResource && !payload.department_id) throw new Error('Department is required.');
       const department = departments.find(item => idsMatch(item.id, payload.department_id));
-      if (!department) throw new Error('Please select a valid department.');
-      if (isScopedHodUser && !assignedHodDepartmentIds.some((departmentId) => idsMatch(departmentId, department.id))) {
+      if (!isCommonSchoolResource && !department) throw new Error('Please select a valid department.');
+      if (isScopedHodUser && department && !assignedHodDepartmentIds.some((departmentId) => idsMatch(departmentId, department.id))) {
         throw new Error('This HOD can only map rooms for assigned departments.');
+      }
+      if (isCommonSchoolResource && !payload.school_id) throw new Error('School is required for a Common School Resource.');
+      const targetSchoolId = department?.school_id || payload.school_id;
+      if (!targetSchoolId) throw new Error('School is required.');
+      if (isCommonSchoolResource) {
+        payload.department_id = null;
+        payload.academic_calendar_id = null;
+      } else {
+        const calendar = academicCalendars.find((item: any) => idsMatch(item.id, payload.academic_calendar_id));
+        const matchingCalendars = getDepartmentCalendarCandidates(department.id, payload.semester);
+        if (!calendar || !matchingCalendars.some((item: any) => idsMatch(item.id, calendar.id))) {
+          if (matchingCalendars.length === 1) {
+            payload.academic_calendar_id = matchingCalendars[0].id;
+          } else if (matchingCalendars.length === 0) {
+            throw new Error(`No active ${payload.semester} academic calendar exists for ${department.name}. Create that department calendar first.`);
+          } else {
+            throw new Error(`Select the correct ${department.name} academic calendar before saving.`);
+          }
+        }
       }
       const linkedHodRoom = hodRoomAllocations.find((allocation: any) =>
         (!isScopedHodUser || idsMatch(allocation.hod_user_id, user?.id)) &&
-        idsMatch(allocation.school_id, department.school_id) &&
+        idsMatch(allocation.school_id, targetSchoolId) &&
         idsMatch(allocation.room_id, payload.room_id) &&
         normalizeSemesterValue(allocation.semester, '') === normalizeSemesterValue(payload.semester, '')
       );
@@ -16443,7 +17542,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
       const requiredCapacity = parseInt(payload.capacity, 10) || 0;
       if (requiredCapacity <= 0) throw new Error('Required capacity must be greater than zero.');
       if (requiredCapacity > room.capacity) throw new Error(`Room ${room.room_number} capacity is ${room.capacity}, but required capacity is ${requiredCapacity}.`);
-      payload.school_id = department.school_id;
+      payload.school_id = targetSchoolId;
       payload.capacity = requiredCapacity;
     } else {
       if (!payload.school_id) throw new Error('School is required.');
@@ -17240,6 +18339,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
         serverSearchFields={['semester', 'room_type', 'capacity', 'notes']}
         serverSortKey="semester"
         allowReset={!isScopedHodUser}
+        initialFormData={isDepartmentMappingMode ? { mapping_mode: 'Shared', department_scope: 'Selected departments' } : {}}
       />
     </div>
   );
@@ -17254,7 +18354,8 @@ function DepartmentAllocationManagement() {
 }
 
 function SpaceAssignmentManagement() {
-  const [users, setUsers] = useState<any[]>([]);
+  const location = useLocation();
+  const [officials, setOfficials] = useState<any[]>([]);
   const [officialResponsibilities, setOfficialResponsibilities] = useState<any[]>([]);
   const [designations, setDesignations] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
@@ -17264,8 +18365,8 @@ function SpaceAssignmentManagement() {
   const [rooms, setRooms] = useState<any[]>([]);
 
   const refreshLookups = async () => {
-    const [userData, responsibilityData, designationData, departmentData, buildingData, blockData, floorData, roomData] = await fetchSharedLookupJsons([
-      '/api/users',
+    const [officialData, responsibilityData, designationData, departmentData, buildingData, blockData, floorData, roomData] = await fetchSharedLookupJsons([
+      '/api/officials',
       '/api/official_responsibility_assignments',
       '/api/personnel_designations',
       '/api/departments',
@@ -17274,7 +18375,7 @@ function SpaceAssignmentManagement() {
       '/api/floors',
       '/api/rooms',
     ]);
-    setUsers(Array.isArray(userData) ? userData : []);
+    setOfficials(Array.isArray(officialData) ? officialData : []);
     setOfficialResponsibilities(Array.isArray(responsibilityData) ? responsibilityData : []);
     setDesignations(Array.isArray(designationData) ? designationData : []);
     setDepartments(Array.isArray(departmentData) ? departmentData : []);
@@ -17288,12 +18389,12 @@ function SpaceAssignmentManagement() {
     void refreshLookups();
   }, []);
 
-  const getActiveDesignationNames = (userId: any) => {
+  const getActiveDesignationNames = (officialId: any) => {
     const today = new Date().toISOString().slice(0, 10);
     return Array.from(new Set(
       officialResponsibilities
         .filter(assignment =>
-          idsMatch(assignment.user_id, userId) &&
+          idsMatch(assignment.official_id, officialId) &&
           assignment.status === 'Active' &&
           (!assignment.effective_from || assignment.effective_from <= today) &&
           (!assignment.effective_to || assignment.effective_to >= today)
@@ -17308,25 +18409,22 @@ function SpaceAssignmentManagement() {
     const name = official?.full_name || official?.email || 'Unnamed official';
     const email = official?.email && official.email !== name ? ` - ${official.email}` : '';
     const activeDesignations = getActiveDesignationNames(official?.id);
-    const isHod = normalizeLookupValue(official?.role) === 'hod' || ['hod', 'head of department'].includes(normalizeLookupValue(official?.designation));
-    const designationLabel = activeDesignations.length > 0 ? activeDesignations.join(', ') : isHod ? 'HOD' : 'No active designation';
+    const designationLabel = activeDesignations.length > 0 ? activeDesignations.join(', ') : 'No active designation';
     return `${name}${email} (${designationLabel})`;
   };
 
-  const getOfficialDesignationSummary = (userId: any) => {
-    const official = users.find(user => idsMatch(user.id, userId));
+  const getOfficialDesignationSummary = (officialId: any) => {
+    const official = officials.find(item => idsMatch(item.id, officialId));
     if (!official) return '';
-    const activeDesignations = getActiveDesignationNames(userId);
-    if (activeDesignations.length > 0) return activeDesignations.join(', ');
-    const isHod = normalizeLookupValue(official.role) === 'hod' || ['hod', 'head of department'].includes(normalizeLookupValue(official.designation));
-    return isHod ? 'HOD (managed through HOD Management)' : 'No active leadership or department responsibility';
+    const activeDesignations = getActiveDesignationNames(officialId);
+    return activeDesignations.length > 0 ? activeDesignations.join(', ') : 'No active leadership or department responsibility';
   };
 
   const getAssigneeLabel = (item: any) => {
     if (item?.assignee_type === 'Department') {
       return departments.find(department => idsMatch(department.id, item.department_id))?.name || 'Department not found';
     }
-    const official = users.find(user => idsMatch(user.id, item?.official_user_id));
+    const official = officials.find(entry => idsMatch(entry.id, item?.official_id));
     return official ? getOfficialLabel(official) : 'Official not found';
   };
 
@@ -17342,15 +18440,15 @@ function SpaceAssignmentManagement() {
   };
 
   const fields = [
-    { key: 'assignee_type', label: 'Assign To', type: 'select', options: ['Official', 'Department'], onChange: (next: any) => ({ ...next, official_user_id: '', department_id: '' }) },
+    { key: 'assignee_type', label: 'Assign To', type: 'select', options: ['Official', 'Department'], onChange: (next: any) => ({ ...next, official_id: '', official_user_id: '', department_id: '' }) },
     { key: 'assignee', label: 'Assignee', tableOnly: true, render: getAssigneeLabel },
     {
-      key: 'official_user_id',
+      key: 'official_id',
       label: 'Official',
       type: 'select',
-      options: users.slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '')).map(user => ({ value: user.id, label: getOfficialLabel(user) })),
+      options: officials.filter(item => item.status === 'Active').slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '')).map(official => ({ value: official.id, label: getOfficialLabel(official) })),
       show: (formData: any) => formData.assignee_type === 'Official',
-      onChange: (next: any, value: any) => ({ ...next, official_user_id: value, official_designation_summary: getOfficialDesignationSummary(value) }),
+      onChange: (next: any, value: any) => ({ ...next, official_id: value, official_designation_summary: getOfficialDesignationSummary(value) }),
     },
     {
       key: 'official_designation_summary',
@@ -17416,7 +18514,8 @@ function SpaceAssignmentManagement() {
     const { official_designation_summary, ...payload } = data;
     return {
       ...payload,
-      official_user_id: data.assignee_type === 'Official' ? data.official_user_id || null : null,
+      official_id: data.assignee_type === 'Official' ? data.official_id || null : null,
+      official_user_id: null,
       department_id: data.assignee_type === 'Department' ? data.department_id || null : null,
       assignment_role: data.assignment_role || (data.assignee_type === 'Official' ? 'Primary Office' : 'Department Space'),
       use_mode: data.use_mode || 'Administrative',
@@ -17425,6 +18524,25 @@ function SpaceAssignmentManagement() {
       end_date: data.end_date || null,
       notes: data.notes?.toString().trim() || null,
     };
+  };
+
+  const requestedOfficialId = new URLSearchParams(location.search).get('officialId') || '';
+  const requestedOfficeAction = new URLSearchParams(location.search).get('officeAction') || '';
+  const requestedOfficial = officials.find(item => idsMatch(item.id, requestedOfficialId));
+  const requestedOfficialLabel = requestedOfficial ? getOfficialLabel(requestedOfficial) : '';
+  const requestedOfficialFormData = requestedOfficialId ? {
+    assignee_type: 'Official',
+    official_id: requestedOfficialId,
+    official_designation_summary: getOfficialDesignationSummary(requestedOfficialId),
+    scope_type: 'Room',
+    assignment_role: 'Primary Office',
+    use_mode: 'Administrative',
+    status: 'Active',
+  } : {
+    assignee_type: 'Official',
+    scope_type: 'Room',
+    use_mode: 'Administrative',
+    status: 'Active',
   };
 
   const handleImport = async (rows: any[]) => {
@@ -17438,7 +18556,7 @@ function SpaceAssignmentManagement() {
       const blockValue = getImportValue(row, ['Block / Direct Floors', 'Block']);
       const floorValue = getImportValue(row, ['Floor']);
       const roomValue = getImportValue(row, ['Room', 'Room Number']);
-      const official = assigneeType === 'Official' ? findByValue(users, assigneeValue, item => [item.id, item.employee_id, item.email, item.full_name, item.name]) : null;
+      const official = assigneeType === 'Official' ? findByValue(officials, assigneeValue, item => [item.id, item.official_code, item.employee_id, item.email, item.full_name]) : null;
       const department = assigneeType === 'Department' ? findByValue(departments, assigneeValue, item => [item.id, item.department_id, item.name]) : null;
       const building = findByValue(buildings, buildingValue, item => [item.id, item.building_id, item.name]);
       const block = building ? blocks.find(item => idsMatch(item.building_id, building.id) && [item.id, item.block_id, getBlockDisplayLabel(item, building)].some(label => normalizeLookupValue(label) === normalizeLookupValue(blockValue))) : null;
@@ -17448,12 +18566,12 @@ function SpaceAssignmentManagement() {
       const validLocation = scopeType === 'Building' ? building : scopeType === 'Block' ? block : scopeType === 'Floor' ? floor : scopeType === 'Room' ? room : null;
       if (!['Official', 'Department'].includes(assigneeType) || !['Building', 'Block', 'Floor', 'Room'].includes(scopeType) || !validAssignee || !validLocation) return null;
       return { payload: {
-        assignee_type: assigneeType, official_user_id: official ? Number(official.id) : null, department_id: department ? Number(department.id) : null,
+        assignee_type: assigneeType, official_id: official ? Number(official.id) : null, official_user_id: null, department_id: department ? Number(department.id) : null,
         scope_type: scopeType, building_id: Number(building?.id), block_id: block ? Number(block.id) : null, floor_id: floor ? Number(floor.id) : null, room_id: room ? Number(room.id) : null,
         assignment_role: getImportValue(row, ['Assignment Role'])?.toString().trim() || (assigneeType === 'Official' ? 'Primary Office' : 'Department Space'),
         use_mode: getImportValue(row, ['Use Mode'])?.toString().trim() || 'Administrative', status: getImportValue(row, ['Status'])?.toString().trim() || 'Active',
         start_date: getImportValue(row, ['Start Date'])?.toString().trim() || null, end_date: getImportValue(row, ['End Date'])?.toString().trim() || null, notes: getImportValue(row, ['Notes'])?.toString().trim() || null,
-      }, uniqueFieldGroups: [['assignee_type', 'official_user_id', 'department_id', 'scope_type', 'building_id', 'block_id', 'floor_id', 'room_id', 'start_date']] };
+      }, uniqueFieldGroups: [['assignee_type', 'official_id', 'department_id', 'scope_type', 'building_id', 'block_id', 'floor_id', 'room_id', 'start_date']] };
     }).filter(Boolean) as BulkImportEntry[];
     if (!entries.length) throw new Error('No valid space-assignment rows found. Confirm that the assignee and every required location level already exist.');
     await upsertImportRecordsBulk('/api/space_assignments', entries);
@@ -17468,16 +18586,18 @@ function SpaceAssignmentManagement() {
         type="Space Assignment"
         fields={fields}
         apiPath="/api/space_assignments"
-        prepareFormData={(item: any) => ({ ...item, official_designation_summary: getOfficialDesignationSummary(item.official_user_id) })}
+        prepareFormData={(item: any) => ({ ...item, official_id: item.official_id?.toString() || '', official_designation_summary: getOfficialDesignationSummary(item.official_id) })}
         prepareSubmitData={prepareSubmitData}
         onDataChanged={refreshLookups}
         onImport={handleImport}
+        initialSearchTerm={requestedOfficialLabel}
         templateConfig={{
           headers: ['Assign To', 'Assignee', 'Assignment Scope', 'Building', 'Block / Direct Floors', 'Floor', 'Room', 'Assignment Role', 'Use Mode', 'Status', 'Start Date', 'End Date', 'Notes'],
-          exampleRows: [{ 'Assign To': 'Official', Assignee: 'chancellor@mbu.asia', 'Assignment Scope': 'Room', Building: 'Administrative Block', 'Block / Direct Floors': 'Direct floors', Floor: 'Ground Floor', Room: 'CH-01', 'Assignment Role': 'Primary Office', 'Use Mode': 'Administrative', Status: 'Active', 'Start Date': '2026-07-01', 'End Date': '', Notes: 'Chancellor office' }],
-          instructions: ['Assign To must be Official or Department. Assignee can be an existing email address, employee ID, full name, department ID, or department name.', 'For a Building assignment, supply Building only. For Block, also supply Block / Direct Floors; for Floor, also supply Floor; for Room, also supply Room.', 'All referenced records must already exist. Dates must use YYYY-MM-DD. Re-importing the same assignee, scope, location, and start date updates the assignment.'],
+          exampleRows: [{ 'Assign To': 'Official', Assignee: 'Dr. ABC', 'Assignment Scope': 'Room', Building: 'Administrative Block', 'Block / Direct Floors': 'Direct floors', Floor: 'Ground Floor', Room: 'CH-01', 'Assignment Role': 'Primary Office', 'Use Mode': 'Administrative', Status: 'Active', 'Start Date': '2026-07-01', 'End Date': '', Notes: 'Dean–IQAC cabin' }],
+          instructions: ['Assign To must be Official or Department. Official assignees must first exist in Official Directory; a login account is not required.', 'For a Building assignment, supply Building only. For Block, also supply Block / Direct Floors; for Floor, also supply Floor; for Room, also supply Room.', 'All referenced records must already exist. Dates must use YYYY-MM-DD. Re-importing the same assignee, scope, location, and start date updates the assignment.'],
         }}
-        initialFormData={{ assignee_type: 'Official', scope_type: 'Room', use_mode: 'Administrative', status: 'Active' }}
+        initialFormData={requestedOfficialFormData}
+        autoOpenCreateKey={requestedOfficeAction === 'create' && requestedOfficialId ? `hod-office-${requestedOfficialId}` : ''}
       />
     </div>
   );

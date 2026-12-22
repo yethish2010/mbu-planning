@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "tsx watch server.ts",
     "start": "node --import tsx server.ts",
     "build:api": "esbuild api/_server.ts --bundle --platform=node --format=esm --packages=external --outfile=api/_server.bundle.js",
     "build": "npm run build:api && vite build",
