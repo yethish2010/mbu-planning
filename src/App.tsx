@@ -18368,9 +18368,16 @@ function SpaceAssignmentManagement() {
   const [blocks, setBlocks] = useState<any[]>([]);
   const [floors, setFloors] = useState<any[]>([]);
   const [rooms, setRooms] = useState<any[]>([]);
+  const [spaceAssignments, setSpaceAssignments] = useState<any[]>([]);
+  const [assignmentLoadError, setAssignmentLoadError] = useState('');
+  const [assignmentLoading, setAssignmentLoading] = useState(true);
+  const [unassignedFilters, setUnassignedFilters] = useState({ building: '', roomType: '', search: '' });
+  const [selectedAssignmentRoom, setSelectedAssignmentRoom] = useState<any>(null);
+  const [roomCreateKey, setRoomCreateKey] = useState('');
 
   const refreshLookups = async () => {
-    const [officialData, responsibilityData, designationData, departmentData, buildingData, blockData, floorData, roomData] = await fetchSharedLookupJsons([
+    invalidateSharedLookupCache(['/api/buildings', '/api/blocks', '/api/floors', '/api/rooms']);
+    const [officialData, responsibilityData, designationData, departmentData, buildingData, blockData, floorData, roomData, assignmentData] = await fetchSharedLookupJsons([
       '/api/officials',
       '/api/official_responsibility_assignments',
       '/api/personnel_designations',
@@ -18379,7 +18386,9 @@ function SpaceAssignmentManagement() {
       '/api/blocks',
       '/api/floors',
       '/api/rooms',
+      '/api/space_assignments',
     ]);
+    if (![buildingData, blockData, floorData, roomData, assignmentData].every(Array.isArray)) throw new Error('Invalid room or assignment data received.');
     setOfficials(Array.isArray(officialData) ? officialData : []);
     setOfficialResponsibilities(Array.isArray(responsibilityData) ? responsibilityData : []);
     setDesignations(Array.isArray(designationData) ? designationData : []);
@@ -18388,11 +18397,61 @@ function SpaceAssignmentManagement() {
     setBlocks(Array.isArray(blockData) ? blockData : []);
     setFloors(Array.isArray(floorData) ? floorData : []);
     setRooms(Array.isArray(roomData) ? roomData : []);
+    setSpaceAssignments(assignmentData);
+    setAssignmentLoadError('');
+    return { assignmentData, roomData, floorData, blockData };
   };
 
   useEffect(() => {
-    void refreshLookups();
+    void refreshLookups().catch(() => setAssignmentLoadError('Could not load room assignments. Refresh and try again.')).finally(() => setAssignmentLoading(false));
   }, []);
+
+  const matchingAssignment = (room: any, assignments: any[], allFloors: any[], allBlocks: any[]) => {
+    const today = getCampusClock().date;
+    const floor = allFloors.find(item => idsMatch(item.id, room.floor_id));
+    const block = allBlocks.find(item => idsMatch(item.id, floor?.block_id));
+    return assignments.find(item => {
+      const start = item.start_date ? String(item.start_date).slice(0, 10) : '';
+      const end = item.end_date ? String(item.end_date).slice(0, 10) : '';
+      if (String(item.status || '').toLowerCase() !== 'active' || (start && start > today) || (end && end < today)) return false;
+      if (item.scope_type === 'Room') return idsMatch(item.room_id, room.id);
+      if (item.scope_type === 'Floor') return !!floor && idsMatch(item.floor_id, floor.id);
+      if (item.scope_type === 'Block') return !!block && idsMatch(item.block_id, block.id);
+      if (item.scope_type === 'Building') return !!block && idsMatch(item.building_id, block.building_id);
+      return false;
+    });
+  };
+  const roomsWithCompleteLocation = rooms.filter(room => {
+    const floor = floors.find(item => idsMatch(item.id, room.floor_id));
+    const block = blocks.find(item => idsMatch(item.id, floor?.block_id));
+    return !!block && buildings.some(item => idsMatch(item.id, block.building_id));
+  });
+  const unassignedRooms = roomsWithCompleteLocation.filter(room => !matchingAssignment(room, spaceAssignments, floors, blocks));
+  const visibleUnassignedRooms = unassignedRooms.filter(room => {
+    const floor = floors.find(item => idsMatch(item.id, room.floor_id));
+    const block = blocks.find(item => idsMatch(item.id, floor?.block_id));
+    return (!unassignedFilters.building || idsMatch(block?.building_id, unassignedFilters.building)) &&
+      (!unassignedFilters.roomType || room.room_type === unassignedFilters.roomType) &&
+      (!unassignedFilters.search || getRoomDisplayLabel(room, rooms).toLowerCase().includes(unassignedFilters.search.toLowerCase()));
+  });
+
+  const assignUnassignedRoom = async (room: any) => {
+    setAssignmentLoading(true);
+    try {
+      const fresh = await refreshLookups();
+      const latest = fresh.roomData.find((item: any) => idsMatch(item.id, room.id));
+      const floor = fresh.floorData.find((item: any) => idsMatch(item.id, latest?.floor_id));
+      const block = fresh.blockData.find((item: any) => idsMatch(item.id, floor?.block_id));
+      if (!latest || !floor || !block) throw new Error('This room no longer has a complete location. Check Room Management.');
+      if (matchingAssignment(latest, fresh.assignmentData, fresh.floorData, fresh.blockData)) throw new Error('This room or its containing area has since been assigned. The list has been refreshed.');
+      setSelectedAssignmentRoom({ room: latest, floor, block });
+      setRoomCreateKey(`room-${latest.id}-${Date.now()}`);
+    } catch (error: any) {
+      setAssignmentLoadError(error?.message || 'Could not refresh assignments. Please try again.');
+    } finally {
+      setAssignmentLoading(false);
+    }
+  };
 
   const getActiveDesignationNames = (officialId: any) => {
     const today = new Date().toISOString().slice(0, 10);
@@ -18535,7 +18594,11 @@ function SpaceAssignmentManagement() {
   const requestedOfficeAction = new URLSearchParams(location.search).get('officeAction') || '';
   const requestedOfficial = officials.find(item => idsMatch(item.id, requestedOfficialId));
   const requestedOfficialLabel = requestedOfficial ? getOfficialLabel(requestedOfficial) : '';
-  const requestedOfficialFormData = requestedOfficialId ? {
+  const requestedOfficialFormData = selectedAssignmentRoom ? {
+    assignee_type: 'Official', scope_type: 'Room', use_mode: 'Administrative', status: 'Active',
+    building_id: String(selectedAssignmentRoom.block.building_id), block_id: String(selectedAssignmentRoom.block.id),
+    floor_id: String(selectedAssignmentRoom.floor.id), room_id: String(selectedAssignmentRoom.room.id),
+  } : requestedOfficialId ? {
     assignee_type: 'Official',
     official_id: requestedOfficialId,
     official_designation_summary: getOfficialDesignationSummary(requestedOfficialId),
@@ -18587,13 +18650,34 @@ function SpaceAssignmentManagement() {
       <div className="rounded-2xl border border-indigo-100 bg-indigo-50 px-5 py-4 text-sm text-indigo-950">
         Assign an official to an office/cabin or a department to a building, block, floor, or room. These assignments record ownership and responsibility only; they do not change room type, booking eligibility, or current occupancy.
       </div>
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-800">Unassigned Rooms</h2>
+          <p className="mt-1 text-sm text-slate-600">Rooms without a current active official or department space assignment, including assignments to their building, block or floor. This does not indicate physical occupancy or booking availability. Future and ended assignments are not counted; other allocation modules are not included.</p>
+        </div>
+        <div className="grid gap-3 md:grid-cols-3">
+          <label className="text-sm font-semibold text-slate-700">Building<select aria-label="Filter unassigned rooms by building" className="mt-1 w-full rounded-lg border border-slate-200 p-2" value={unassignedFilters.building} onChange={e => setUnassignedFilters({ ...unassignedFilters, building: e.target.value })}><option value="">All buildings</option>{buildings.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <label className="text-sm font-semibold text-slate-700">Room type<select aria-label="Filter unassigned rooms by type" className="mt-1 w-full rounded-lg border border-slate-200 p-2" value={unassignedFilters.roomType} onChange={e => setUnassignedFilters({ ...unassignedFilters, roomType: e.target.value })}><option value="">All room types</option>{Array.from(new Set(rooms.map(item => item.room_type).filter(Boolean))).sort().map(type => <option key={String(type)} value={String(type)}>{String(type)}</option>)}</select></label>
+          <label className="text-sm font-semibold text-slate-700">Room search<input className="mt-1 w-full rounded-lg border border-slate-200 p-2" value={unassignedFilters.search} onChange={e => setUnassignedFilters({ ...unassignedFilters, search: e.target.value })} placeholder="Room number or name" /></label>
+        </div>
+        <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold" disabled={assignmentLoading} onClick={() => { setAssignmentLoading(true); void refreshLookups().catch(() => setAssignmentLoadError('Could not refresh room assignments. Try again.')).finally(() => setAssignmentLoading(false)); }}>Refresh assignments</button>
+        {assignmentLoadError ? <p role="alert" className="text-sm text-red-700">{assignmentLoadError}</p> : assignmentLoading ? <p className="text-sm text-slate-500">Checking assignments...</p> : <>
+          <p className="text-sm text-slate-600">{visibleUnassignedRooms.length} matching rooms without a current space assignment. Check future assignments before assigning. {rooms.length - roomsWithCompleteLocation.length > 0 && `${rooms.length - roomsWithCompleteLocation.length} rooms with incomplete location are excluded; check Room Management.`}</p>
+          <div className="max-h-96 overflow-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-slate-600"><th className="p-2">Room</th><th className="p-2">Type</th><th className="p-2">Location</th><th className="p-2">Status</th><th className="p-2">Action</th></tr></thead><tbody>{visibleUnassignedRooms.map(room => {
+            const floor = floors.find(item => idsMatch(item.id, room.floor_id));
+            const block = blocks.find(item => idsMatch(item.id, floor?.block_id));
+            const building = buildings.find(item => idsMatch(item.id, block?.building_id));
+            return <tr key={room.id} className="border-b border-slate-100"><td className="p-2">{getRoomDisplayLabel(room, rooms)}</td><td className="p-2">{room.room_type || '—'}</td><td className="p-2">{building?.name || 'Unknown building'} / {floor ? getFloorDisplayLabel(floor, blocks, buildings) : 'Unknown floor'}</td><td className="p-2">{room.status || '—'}</td><td className="p-2"><button type="button" className="font-semibold text-indigo-700 disabled:text-slate-400" disabled={!floor || !block || !building} onClick={() => void assignUnassignedRoom(room)}>Assign</button></td></tr>;
+          })}</tbody></table>{visibleUnassignedRooms.length === 0 && <p className="py-4 text-sm text-slate-500">No unassigned rooms match these filters.</p>}</div>
+        </>}
+      </section>
       <GenericCRUD
         type="Space Assignment"
         fields={fields}
         apiPath="/api/space_assignments"
         prepareFormData={(item: any) => ({ ...item, official_id: item.official_id?.toString() || '', official_designation_summary: getOfficialDesignationSummary(item.official_id) })}
         prepareSubmitData={prepareSubmitData}
-        onDataChanged={refreshLookups}
+        onDataChanged={async () => { setSelectedAssignmentRoom(null); setRoomCreateKey(''); try { await refreshLookups(); } catch { setAssignmentLoadError('Could not refresh room assignments. Try again.'); } }}
         onImport={handleImport}
         initialSearchTerm={requestedOfficialLabel}
         templateConfig={{
@@ -18602,7 +18686,7 @@ function SpaceAssignmentManagement() {
           instructions: ['Assign To must be Official or Department. Official assignees must first exist in Official Directory; a login account is not required.', 'For a Building assignment, supply Building only. For Block, also supply Block / Direct Floors; for Floor, also supply Floor; for Room, also supply Room.', 'All referenced records must already exist. Dates must use YYYY-MM-DD. Re-importing the same assignee, scope, location, and start date updates the assignment.'],
         }}
         initialFormData={requestedOfficialFormData}
-        autoOpenCreateKey={requestedOfficeAction === 'create' && requestedOfficialId ? `hod-office-${requestedOfficialId}` : ''}
+        autoOpenCreateKey={roomCreateKey || (requestedOfficeAction === 'create' && requestedOfficialId ? `hod-office-${requestedOfficialId}` : '')}
       />
     </div>
   );

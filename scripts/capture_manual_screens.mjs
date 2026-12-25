@@ -4,7 +4,7 @@ import path from 'node:path';
 const base = 'http://localhost:3001';
 const out = path.resolve('output/user-manual/screens');
 fs.mkdirSync(out, { recursive: true });
-const target = await fetch('http://localhost:9223/json/new?' + encodeURIComponent(`${base}/login`), { method: 'PUT' }).then(r => r.json());
+const target = await fetch('http://localhost:9224/json/new?' + encodeURIComponent(`${base}/login`), { method: 'PUT' }).then(r => r.json());
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
 let seq = 0; const awaiting = new Map();
@@ -14,15 +14,11 @@ const delay = ms => new Promise(r=>setTimeout(r,ms));
 await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
 await cdp('Page.enable'); await cdp('Runtime.enable');
 async function waitForUi(){
-  for(let i=0;i<16;i++){
-    const result=await cdp('Runtime.evaluate',{expression:"document.querySelector('#root')?.innerText || ''",returnByValue:true});
-    if((result.result?.value || '').trim().length > 40) return;
-    await delay(500);
-  }
-  throw new Error('The application UI did not render in time.');
+  await cdp('Runtime.evaluate',{expression:"document.querySelector('#root')?.innerText || ''",returnByValue:true});
+  await delay(12000);
 }
-async function shot(name){ await waitForUi(); await delay(400); const data=(await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data; fs.writeFileSync(path.join(out,`${name}.png`),Buffer.from(data,'base64')); }
-async function nav(route, name){ await cdp('Page.navigate',{url:`${base}${route}`}); await shot(name); }
+async function shot(name){ console.log(`Capturing ${name}`); await waitForUi(); await delay(400); const data=(await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data; fs.writeFileSync(path.join(out,`${name}.png`),Buffer.from(data,'base64')); }
+async function nav(route, name){ console.log(`Opening ${route}`); await cdp('Page.navigate',{url:`${base}${route}`}); await shot(name); }
 await shot('01-login');
 await cdp('Runtime.evaluate',{expression:`(async()=>{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',body:JSON.stringify({email:'admin@smartcampus.ai',password:'admin123'})});const d=await r.json();sessionStorage.setItem('mbu-planning-auth-token',d.token);location.href='/';})()` ,awaitPromise:true});
 await delay(1800); await shot('02-dashboard');
