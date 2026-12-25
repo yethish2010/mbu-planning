@@ -167,6 +167,118 @@ var createDatabaseClient = async (options) => {
   return createPostgresAdapter(() => pool);
 };
 
+// api/_availability.ts
+var isPastCampusWindow = (date, time, now) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time || "")) return true;
+  return date < now.date || date === now.date && time.slice(0, 5) < now.time;
+};
+var findNextRecordedWindow = (startTime, endTime, intervals) => {
+  const toMinutes = (value) => {
+    const [hours, minutes] = value.split(":").map(Number);
+    return hours * 60 + minutes;
+  };
+  const duration = toMinutes(endTime) - toMinutes(startTime);
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  let candidate = toMinutes(startTime);
+  const sorted = intervals.filter((item) => item.start_time && item.end_time).map((item) => ({ start: toMinutes(item.start_time), end: toMinutes(item.end_time) })).filter((item) => Number.isFinite(item.start) && Number.isFinite(item.end) && item.end > item.start).sort((a, b) => a.start - b.start);
+  for (const interval of sorted) {
+    if (interval.end <= candidate) continue;
+    if (candidate + duration <= interval.start) break;
+    candidate = Math.max(candidate, interval.end);
+  }
+  if (candidate + duration > 1440) return null;
+  return `${String(Math.floor(candidate / 60)).padStart(2, "0")}:${String(candidate % 60).padStart(2, "0")}`;
+};
+
+// api/_reservationGuard.ts
+var sqliteReservationGuardSql = `
+  CREATE INDEX IF NOT EXISTS idx_booking_reservation_guard ON bookings (room_id, date, status, start_time, end_time);
+  CREATE INDEX IF NOT EXISTS idx_temporary_reservation_guard ON temporary_room_allocations (room_id, approved_date, status, start_time, end_time);
+  CREATE TRIGGER IF NOT EXISTS guard_booking_reservation_insert
+  BEFORE INSERT ON bookings WHEN NEW.status = 'Approved' AND NEW.room_id IS NOT NULL
+  BEGIN
+    SELECT CASE WHEN NEW.date IS NULL OR NEW.start_time IS NULL OR NEW.end_time IS NULL OR NEW.start_time >= NEW.end_time THEN RAISE(ABORT, 'A confirmed reservation requires a valid date and time window.') END;
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM bookings b WHERE b.status = 'Approved' AND b.room_id = NEW.room_id AND b.date = NEW.date AND b.start_time < NEW.end_time AND b.end_time > NEW.start_time)
+      OR EXISTS (SELECT 1 FROM temporary_room_allocations t WHERE t.status IN ('Upcoming', 'Active') AND t.room_id = NEW.room_id AND t.approved_date = NEW.date AND t.start_time < NEW.end_time AND t.end_time > NEW.start_time AND t.booking_id != NEW.id)
+      THEN RAISE(ABORT, 'Room already has a confirmed reservation for this time.') END;
+  END;
+  CREATE TRIGGER IF NOT EXISTS guard_booking_reservation_update
+  BEFORE UPDATE OF status, room_id, date, start_time, end_time ON bookings WHEN NEW.status = 'Approved' AND NEW.room_id IS NOT NULL
+  BEGIN
+    SELECT CASE WHEN NEW.date IS NULL OR NEW.start_time IS NULL OR NEW.end_time IS NULL OR NEW.start_time >= NEW.end_time THEN RAISE(ABORT, 'A confirmed reservation requires a valid date and time window.') END;
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM bookings b WHERE b.id != NEW.id AND b.status = 'Approved' AND b.room_id = NEW.room_id AND b.date = NEW.date AND b.start_time < NEW.end_time AND b.end_time > NEW.start_time)
+      OR EXISTS (SELECT 1 FROM temporary_room_allocations t WHERE t.status IN ('Upcoming', 'Active') AND t.room_id = NEW.room_id AND t.approved_date = NEW.date AND t.start_time < NEW.end_time AND t.end_time > NEW.start_time AND t.booking_id != NEW.id)
+      THEN RAISE(ABORT, 'Room already has a confirmed reservation for this time.') END;
+  END;
+  CREATE TRIGGER IF NOT EXISTS guard_temporary_reservation_insert
+  BEFORE INSERT ON temporary_room_allocations WHEN NEW.status IN ('Upcoming', 'Active')
+  BEGIN
+    SELECT CASE WHEN NEW.approved_date IS NULL OR NEW.start_time IS NULL OR NEW.end_time IS NULL OR NEW.start_time >= NEW.end_time THEN RAISE(ABORT, 'A confirmed reservation requires a valid date and time window.') END;
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM bookings b WHERE b.id != NEW.booking_id AND b.status = 'Approved' AND b.room_id = NEW.room_id AND b.date = NEW.approved_date AND b.start_time < NEW.end_time AND b.end_time > NEW.start_time)
+      OR EXISTS (SELECT 1 FROM temporary_room_allocations t WHERE t.status IN ('Upcoming', 'Active') AND t.room_id = NEW.room_id AND t.approved_date = NEW.approved_date AND t.start_time < NEW.end_time AND t.end_time > NEW.start_time AND t.booking_id != NEW.booking_id)
+      THEN RAISE(ABORT, 'Room already has a confirmed reservation for this time.') END;
+  END;
+  CREATE TRIGGER IF NOT EXISTS guard_temporary_reservation_update
+  BEFORE UPDATE OF status, room_id, approved_date, start_time, end_time, booking_id ON temporary_room_allocations WHEN NEW.status IN ('Upcoming', 'Active') AND NOT (COALESCE(OLD.status, '') IN ('Upcoming', 'Active') AND OLD.room_id IS NEW.room_id AND OLD.approved_date IS NEW.approved_date AND OLD.start_time IS NEW.start_time AND OLD.end_time IS NEW.end_time AND OLD.booking_id IS NEW.booking_id)
+  BEGIN
+    SELECT CASE WHEN NEW.approved_date IS NULL OR NEW.start_time IS NULL OR NEW.end_time IS NULL OR NEW.start_time >= NEW.end_time THEN RAISE(ABORT, 'A confirmed reservation requires a valid date and time window.') END;
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM bookings b WHERE b.id != NEW.booking_id AND b.status = 'Approved' AND b.room_id = NEW.room_id AND b.date = NEW.approved_date AND b.start_time < NEW.end_time AND b.end_time > NEW.start_time)
+      OR EXISTS (SELECT 1 FROM temporary_room_allocations t WHERE t.id != NEW.id AND t.status IN ('Upcoming', 'Active') AND t.room_id = NEW.room_id AND t.approved_date = NEW.approved_date AND t.start_time < NEW.end_time AND t.end_time > NEW.start_time AND t.booking_id != NEW.booking_id)
+      THEN RAISE(ABORT, 'Room already has a confirmed reservation for this time.') END;
+  END;
+`;
+var postgresReservationGuardSql = `
+  CREATE INDEX IF NOT EXISTS idx_booking_reservation_guard ON bookings (room_id, date, status, start_time, end_time);
+  CREATE INDEX IF NOT EXISTS idx_temporary_reservation_guard ON temporary_room_allocations (room_id, approved_date, status, start_time, end_time);
+  CREATE OR REPLACE FUNCTION smart_campus_guard_reservation() RETURNS trigger LANGUAGE plpgsql AS $$
+  DECLARE target_date text; owner_booking_id integer;
+  BEGIN
+    IF TG_TABLE_NAME = 'bookings' THEN
+      IF NEW.status IS DISTINCT FROM 'Approved' OR NEW.room_id IS NULL THEN RETURN NEW; END IF;
+      target_date := NEW.date::text;
+      owner_booking_id := NEW.id;
+    ELSE
+      IF NEW.status NOT IN ('Upcoming', 'Active') OR NEW.status IS NULL THEN RETURN NEW; END IF;
+      IF TG_OP = 'UPDATE' AND OLD.status IN ('Upcoming', 'Active') AND OLD.room_id IS NOT DISTINCT FROM NEW.room_id AND OLD.approved_date IS NOT DISTINCT FROM NEW.approved_date AND OLD.start_time IS NOT DISTINCT FROM NEW.start_time AND OLD.end_time IS NOT DISTINCT FROM NEW.end_time AND OLD.booking_id IS NOT DISTINCT FROM NEW.booking_id THEN RETURN NEW; END IF;
+      target_date := NEW.approved_date::text;
+      owner_booking_id := NEW.booking_id;
+    END IF;
+    IF target_date IS NULL OR NEW.start_time IS NULL OR NEW.end_time IS NULL OR NEW.start_time >= NEW.end_time THEN
+      RAISE EXCEPTION 'A confirmed reservation requires a valid date and time window.' USING ERRCODE = '23514';
+    END IF;
+    PERFORM id FROM rooms WHERE id = NEW.room_id FOR UPDATE;
+    IF EXISTS (SELECT 1 FROM bookings b WHERE b.status = 'Approved' AND b.room_id = NEW.room_id AND b.date::text = target_date AND b.id IS DISTINCT FROM owner_booking_id AND b.start_time < NEW.end_time AND b.end_time > NEW.start_time)
+      OR EXISTS (SELECT 1 FROM temporary_room_allocations t WHERE t.status IN ('Upcoming', 'Active') AND t.room_id = NEW.room_id AND t.approved_date::text = target_date AND t.booking_id IS DISTINCT FROM owner_booking_id AND t.start_time < NEW.end_time AND t.end_time > NEW.start_time) THEN
+      RAISE EXCEPTION 'Room already has a confirmed reservation for this time.' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+  DROP TRIGGER IF EXISTS smart_campus_booking_guard ON bookings;
+  CREATE TRIGGER smart_campus_booking_guard BEFORE INSERT OR UPDATE OF status, room_id, date, start_time, end_time ON bookings FOR EACH ROW EXECUTE FUNCTION smart_campus_guard_reservation();
+  DROP TRIGGER IF EXISTS smart_campus_temporary_guard ON temporary_room_allocations;
+  CREATE TRIGGER smart_campus_temporary_guard BEFORE INSERT OR UPDATE OF status, room_id, approved_date, start_time, end_time, booking_id ON temporary_room_allocations FOR EACH ROW EXECUTE FUNCTION smart_campus_guard_reservation();
+`;
+var ensureReservationGuard = async (db2) => {
+  if (db2.dialect === "sqlite") {
+    await db2.exec(sqliteReservationGuardSql);
+    return;
+  }
+  const isInstalled = async (client) => {
+    const row = await client.prepare(`SELECT COUNT(*) AS count FROM pg_trigger WHERE NOT tgisinternal AND (
+      (tgname = 'smart_campus_booking_guard' AND tgrelid = 'bookings'::regclass) OR
+      (tgname = 'smart_campus_temporary_guard' AND tgrelid = 'temporary_room_allocations'::regclass)
+    )`).get();
+    return Number(row?.count) === 2;
+  };
+  if (await isInstalled(db2)) return;
+  await db2.transaction(async (tx) => {
+    await tx.exec("SELECT pg_advisory_xact_lock(714215403)");
+    if (await isInstalled(tx)) return;
+    await tx.exec(postgresReservationGuardSql);
+  });
+};
+
 // api/_server.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = dirname(__filename);
@@ -3197,6 +3309,7 @@ await ensureNotificationReadsTable();
 await ensureBookingActivityTable();
 await ensureBookingAlternativesTable();
 await ensureTemporaryRoomAllocationsTable();
+await ensureReservationGuard(db);
 var createNotification = async (targetRole, targetName, title, message, targetDepartment = null, targetUserId = null) => {
   await ensureNotificationsTable();
   await db.prepare("INSERT INTO notifications (target_role, target_name, target_user_id, target_department, title, message) VALUES (?, ?, ?, ?, ?, ?)").run(targetRole, targetName, targetUserId, targetDepartment, title, message);
@@ -5317,8 +5430,7 @@ await syncBatchAllocationStatuses();
 lastBatchSyncAt = Date.now();
 var isPastDateTime = (date, time) => {
   const normalizedDate = date instanceof Date ? date.toISOString().slice(0, 10) : date?.toString().trim().includes("T") ? date.toString().trim().slice(0, 10) : date?.toString().trim();
-  const value = /* @__PURE__ */ new Date(`${normalizedDate}T${time}`);
-  return Number.isNaN(value.getTime()) || value.getTime() < Date.now();
+  return isPastCampusWindow(normalizedDate, time, getCampusDateTimeParts());
 };
 var timesOverlap = (existingStart, existingEnd, selectedStart, selectedEnd) => {
   if (!existingStart || !existingEnd || !selectedStart || !selectedEnd) return false;
@@ -5419,6 +5531,7 @@ var getSharedAvailabilitySnapshot = async ({
     equipment,
     maintenance,
     approvedBookings,
+    pendingBookings,
     temporaryAllocations
   ] = await Promise.all([
     db.prepare(`
@@ -5470,13 +5583,13 @@ var getSharedAvailabilitySnapshot = async ({
       FROM maintenance
     `).all(),
     db.prepare("SELECT room_id, faculty_name, event_name, purpose, purpose_type, timing_override, date, start_time, end_time, status FROM bookings WHERE date = ? AND status = 'Approved'").all(date),
+    db.prepare("SELECT room_id, start_time, end_time FROM bookings WHERE date = ? AND status IN ('Pending', 'HOD Recommended')").all(date),
     db.prepare(`
       SELECT room_id, purpose, request_type, allocation_note, approved_date, start_time, end_time, status
       FROM temporary_room_allocations
       WHERE approved_date = ?
         AND status IN ('Upcoming', 'Active')
-        AND NOT (end_time <= ? OR start_time >= ?)
-    `).all(date, startTime, endTime)
+    `).all(date)
   ]);
   const normalizedRoomType = normalizeRoomTypeValue(roomType);
   const normalizedEquipmentFilter = normalizeDuplicateValue(equipmentFilter || "");
@@ -5551,10 +5664,7 @@ var getSharedAvailabilitySnapshot = async ({
     if (!map.has(roomKey)) map.set(roomKey, []);
     map.get(roomKey)?.push(schedule);
   };
-  const busySchedules = await getEffectiveSchedulesForDate(
-    date,
-    (schedule) => timesOverlap(schedule.start_time, schedule.end_time, startTime, endTime)
-  );
+  const busySchedules = await getEffectiveSchedulesForDate(date);
   const scheduleByRoomId = /* @__PURE__ */ new Map();
   busySchedules.forEach((schedule) => {
     const matchedRoomKeys = /* @__PURE__ */ new Set();
@@ -5572,7 +5682,7 @@ var getSharedAvailabilitySnapshot = async ({
     matchedRoomKeys.forEach((roomKey) => assignScheduleToRoom(scheduleByRoomId, roomKey, schedule));
   });
   const approvedBookingsByRoomId = /* @__PURE__ */ new Map();
-  approvedBookings.filter((booking) => timesOverlap(booking.start_time, booking.end_time, startTime, endTime)).forEach((booking) => {
+  approvedBookings.forEach((booking) => {
     const key = booking.room_id?.toString();
     if (!key) return;
     if (!approvedBookingsByRoomId.has(key)) approvedBookingsByRoomId.set(key, []);
@@ -5602,23 +5712,25 @@ var getSharedAvailabilitySnapshot = async ({
     const roomCapacity = parseInt(room.capacity, 10) || 0;
     const roomEquipment = (equipmentByRoomId.get(roomKey) || []).map((item) => item.name).filter(Boolean);
     const roomMaintenance = activeMaintenanceByRoomId.get(roomKey) || [];
-    const roomSchedules = scheduleByRoomId.get(roomKey) || [];
-    const roomBookings = approvedBookingsByRoomId.get(roomKey) || [];
-    const roomTemporaryAllocations = temporaryAllocationsByRoomId.get(roomKey) || [];
+    const allRoomSchedules = scheduleByRoomId.get(roomKey) || [];
+    const allRoomBookings = approvedBookingsByRoomId.get(roomKey) || [];
+    const allRoomTemporaryAllocations = temporaryAllocationsByRoomId.get(roomKey) || [];
+    const overlapsWindow = (item) => timesOverlap(item.start_time, item.end_time, startTime, endTime);
+    const roomSchedules = allRoomSchedules.filter(overlapsWindow);
+    const roomBookings = allRoomBookings.filter(overlapsWindow);
+    const roomTemporaryAllocations = allRoomTemporaryAllocations.filter(overlapsWindow);
+    const pendingRequestCount = pendingBookings.filter((item) => idsEqual(item.room_id, room.id) && overlapsWindow(item)).length;
     const roomDepartments = allocationNamesByRoomId.get(roomKey) || [];
     const currentDepartmentMatch = departmentId && allocationIdsByRoomId.get(roomKey)?.has(departmentId);
     const usageCount = roomSchedules.length + roomBookings.length;
     const capacityGap = Math.max(0, roomCapacity - (minCapacity || 0));
     const hasCapacityMismatch = (minCapacity || 0) > 0 && roomCapacity < (minCapacity || 0);
     let status = roomBookable ? "Available" : "Not Bookable";
-    let statusReason = roomBookable ? "Physically vacant for the selected date and time. Academic timing-profile rules are checked only when an Academic Regular booking is confirmed." : "Physically vacant for the selected date and time, but this room is not configured as directly bookable.";
+    let statusReason = roomBookable ? "Available according to recorded schedules, approved bookings and temporary allocations. Physical occupancy is not verified." : "No recorded conflict in the selected window, but this room is not configured as directly bookable.";
     let currentUsage = "";
     if (roomMaintenance.length > 0 || room.status === "Maintenance") {
       status = "Maintenance";
       statusReason = roomMaintenance.map((item) => `${item.equipment_name || "Maintenance issue"}${item.issue_description ? ` - ${item.issue_description}` : ""}${item.status ? ` (${item.status})` : ""}${item.reported_date ? ` [Reported ${item.reported_date}]` : ""}`).join("; ") || "Room is marked under maintenance.";
-    } else if (hasCapacityMismatch) {
-      status = "Capacity Mismatch";
-      statusReason = `Room capacity is ${roomCapacity}, below the required ${minCapacity}.`;
     } else if (roomSchedules.length > 0) {
       const sameSession = roomSchedules.length > 1 && roomSchedules.every(
         (schedule) => normalizeDuplicateValue(schedule.course_name) === normalizeDuplicateValue(roomSchedules[0]?.course_name) && normalizeDuplicateValue(schedule.faculty) === normalizeDuplicateValue(roomSchedules[0]?.faculty)
@@ -5669,6 +5781,9 @@ var getSharedAvailabilitySnapshot = async ({
         allocation.allocation_note || "",
         `Reserved ${allocation.start_time}-${allocation.end_time}`
       ].filter(Boolean).join(" \u2022 ")).join("; ");
+    } else if (hasCapacityMismatch && roomBookable) {
+      status = "Capacity Mismatch";
+      statusReason = `Room capacity is ${roomCapacity}, below the required ${minCapacity}.`;
     }
     let recommendationScore = 0;
     if (status === "Available") {
@@ -5679,16 +5794,17 @@ var getSharedAvailabilitySnapshot = async ({
       recommendationScore += Math.max(0, 40 - usageCount * 10);
     }
     let nextAvailableSlot = "Available for selected time";
-    if (status !== "Available" && status !== "Best Suitable") {
-      const blockingEndTimes = [
-        ...roomSchedules.map((schedule) => schedule.end_time).filter(Boolean),
-        ...roomBookings.map((booking) => booking.end_time).filter(Boolean)
-      ].sort();
-      if (status === "Maintenance") {
-        nextAvailableSlot = "Available after maintenance clearance";
-      } else if (blockingEndTimes.length > 0) {
-        nextAvailableSlot = `${blockingEndTimes[blockingEndTimes.length - 1]} onwards`;
-      }
+    if (status === "Maintenance") nextAvailableSlot = "Available after maintenance clearance";
+    else if (!roomBookable) nextAvailableSlot = "Not directly bookable";
+    else if (status === "Capacity Mismatch") nextAvailableSlot = "Capacity does not meet requirement";
+    else if (status !== "Available") {
+      const toMinutes = (value) => {
+        const [hours, minutes] = value.split(":").map(Number);
+        return hours * 60 + minutes;
+      };
+      const duration = toMinutes(endTime) - toMinutes(startTime);
+      const nextStart = findNextRecordedWindow(startTime, endTime, [...allRoomSchedules, ...allRoomBookings, ...allRoomTemporaryAllocations]);
+      nextAvailableSlot = nextStart ? `${nextStart} for ${duration} minutes (recorded availability)` : "No matching window found today";
     }
     return {
       id: room.id,
@@ -5713,6 +5829,7 @@ var getSharedAvailabilitySnapshot = async ({
       equipment: roomEquipment,
       recommendationScore,
       availableForBooking: status === "Available" && roomBookable,
+      pendingRequestCount,
       mappedToSelectedDepartment: Boolean(currentDepartmentMatch),
       aliases: getRoomAliasTokens(room.room_aliases),
       _sourceRoom: room
@@ -5726,7 +5843,7 @@ var getSharedAvailabilitySnapshot = async ({
       `Recommended because capacity is ${room.capacity}.`,
       room.mappedToSelectedDepartment ? "Mapped to the selected department." : "",
       normalizedEquipmentFilter && room.equipment.some((label) => normalizeDuplicateValue(label).includes(normalizedEquipmentFilter)) ? `${equipmentFilter} is available.` : "",
-      "Physically vacant for the selected real-time window with no timetable clash, no approved booking, and not under maintenance."
+      "No recorded timetable clash, approved booking or temporary allocation in the selected window; physical occupancy is not verified."
     ].filter(Boolean).join(" "),
     currentUsage: `Recommendation rank #${index + 1}`
   }));
@@ -7720,53 +7837,53 @@ var createCrudRoutes = (tableName, idField = "id") => {
         await syncUserDepartmentAssignments(req.params.id, userAssignmentPayload);
       }
       if (tableName === "bookings") {
-        const updatedBooking2 = { ...existingItem, ...req.body, id: existingItem.id };
+        const updatedBooking = { ...existingItem, ...req.body, id: existingItem.id };
         const actor = { name: req.user?.name || null, role: req.user?.role || null };
-        if (existingItem.room_id?.toString?.() !== updatedBooking2.room_id?.toString?.()) {
-          await createBookingActivityLog(updatedBooking2, actor, {
+        if (existingItem.room_id?.toString?.() !== updatedBooking.room_id?.toString?.()) {
+          await createBookingActivityLog(updatedBooking, actor, {
             actionType: "room_assigned",
-            title: updatedBooking2.room_id ? "Room assigned" : "Room cleared",
-            message: updatedBooking2.room_id ? `${actor.name || "A user"} assigned a room to ${existingItem.event_name || "this request"}.` : `${actor.name || "A user"} cleared the assigned room from ${existingItem.event_name || "this request"}.`,
+            title: updatedBooking.room_id ? "Room assigned" : "Room cleared",
+            message: updatedBooking.room_id ? `${actor.name || "A user"} assigned a room to ${existingItem.event_name || "this request"}.` : `${actor.name || "A user"} cleared the assigned room from ${existingItem.event_name || "this request"}.`,
             roomIdFrom: existingItem.room_id ?? null,
-            roomIdTo: updatedBooking2.room_id ?? null,
+            roomIdTo: updatedBooking.room_id ?? null,
             noteText: req.body.allocation_note || null
           });
-          if (updatedBooking2.room_id) {
+          if (updatedBooking.room_id) {
             const title = "Room assigned";
-            const message = `${actor.name || "A planner"} assigned a room to ${updatedBooking2.event_name || "your request"}.`;
-            await createRequesterNotification(updatedBooking2, title, message);
-            await notifyBookingAuthorities(updatedBooking2, title, message);
+            const message = `${actor.name || "A planner"} assigned a room to ${updatedBooking.event_name || "your request"}.`;
+            await createRequesterNotification(updatedBooking, title, message);
+            await notifyBookingAuthorities(updatedBooking, title, message);
           }
         }
-        if (existingItem.status !== updatedBooking2.status) {
-          await createBookingActivityLog(updatedBooking2, actor, {
+        if (existingItem.status !== updatedBooking.status) {
+          await createBookingActivityLog(updatedBooking, actor, {
             actionType: "status_changed",
-            title: `Status changed to ${updatedBooking2.status}`,
-            message: `${actor.name || "A user"} changed the status from ${existingItem.status || "Pending"} to ${updatedBooking2.status || "Pending"}.`,
+            title: `Status changed to ${updatedBooking.status}`,
+            message: `${actor.name || "A user"} changed the status from ${existingItem.status || "Pending"} to ${updatedBooking.status || "Pending"}.`,
             statusFrom: existingItem.status ?? null,
-            statusTo: updatedBooking2.status ?? null,
-            roomIdTo: updatedBooking2.room_id ?? null,
+            statusTo: updatedBooking.status ?? null,
+            roomIdTo: updatedBooking.room_id ?? null,
             noteText: req.body.status_remark || null
           });
         } else if (req.body.status_remark && req.body.status_remark !== existingItem.status_remark) {
-          await createBookingActivityLog(updatedBooking2, actor, {
+          await createBookingActivityLog(updatedBooking, actor, {
             actionType: "status_note_updated",
             title: "Decision remark updated",
             message: `${actor.name || "A user"} updated the decision remark.`,
-            statusTo: updatedBooking2.status ?? null,
+            statusTo: updatedBooking.status ?? null,
             noteText: req.body.status_remark
           });
         } else if (req.body.allocation_note && req.body.allocation_note !== existingItem.allocation_note) {
-          await createBookingActivityLog(updatedBooking2, actor, {
+          await createBookingActivityLog(updatedBooking, actor, {
             actionType: "allocation_note_updated",
             title: "Allocation note updated",
             message: `${actor.name || "A user"} updated the allocation note.`,
-            roomIdTo: updatedBooking2.room_id ?? null,
+            roomIdTo: updatedBooking.room_id ?? null,
             noteText: req.body.allocation_note
           });
         }
-        await syncTemporaryRoomAllocationForBooking(updatedBooking2, actor);
-        if (existingItem.status === "Approved" && ["Rejected", "Postponed"].includes(updatedBooking2.status)) {
+        await syncTemporaryRoomAllocationForBooking(updatedBooking, actor);
+        if (existingItem.status === "Approved" && ["Rejected", "Postponed"].includes(updatedBooking.status)) {
           await alertWaitlistedBookingsForFreedSlot(existingItem);
         }
       }
@@ -7774,7 +7891,7 @@ var createCrudRoutes = (tableName, idField = "id") => {
         const title = req.body.status === "HOD Recommended" ? "Request recommended" : `Request ${req.body.status}`;
         const actor = req.user.name;
         const message = `${actor} updated ${existingItem.event_name || "a room request"} to ${req.body.status}.`;
-        await createRequesterNotification(updatedBooking, title, message);
+        await createRequesterNotification({ ...existingItem, ...req.body, id: existingItem.id }, title, message);
         if (req.body.status === "HOD Recommended") {
           await createNotification("Dean (P&M)", null, title, message);
           await createNotification("Deputy Dean (P&M)", null, title, message);
@@ -9246,7 +9363,7 @@ app.get("/api/rooms/vacant", authenticate, async (req, res) => {
     visibilityScope: "bookable",
     allowedRoomIds: scopedRoomIds
   });
-  const vacantRooms = snapshot.rooms.filter((room) => room.availableForBooking).map((room) => room._sourceRoom);
+  const vacantRooms = snapshot.rooms.filter((room) => room.availableForBooking).map((room) => ({ ...room._sourceRoom, pending_request_count: room.pendingRequestCount }));
   const busyTemporaryAllocations = await db.prepare(`
       SELECT room_id FROM temporary_room_allocations
       WHERE approved_date = ?
@@ -9272,11 +9389,15 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
   if (!date || !startTime || !endTime) {
     return res.status(400).json({ error: "Date, start time, and end time are required." });
   }
-  if (isPastDateTime(date, startTime)) {
-    return res.status(400).json({ error: "Past availability checks are not allowed." });
+  if (![startTime, endTime].every((value) => /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value))) {
+    return res.status(400).json({ error: "Start and end times must be valid times." });
   }
   if (startTime >= endTime) {
     return res.status(400).json({ error: "End time must be later than start time." });
+  }
+  const campusNow = getCampusDateTimeParts();
+  if (isPastDateTime(date, startTime) && (date < campusNow.date || endTime.slice(0, 5) <= campusNow.time)) {
+    return res.status(400).json({ error: "The selected availability window has already ended." });
   }
   const minCapacity = minCapacityRaw ? parseInt(minCapacityRaw, 10) : 0;
   if (minCapacityRaw && (!Number.isInteger(minCapacity) || minCapacity < 0)) {

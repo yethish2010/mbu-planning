@@ -11,6 +11,8 @@ import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
 import * as mammoth from "mammoth";
 import { createDatabaseClient, type DatabaseClient, type DatabaseDialect } from "./_db.ts";
+import { findNextRecordedWindow, isPastCampusWindow } from "./_availability.ts";
+import { ensureReservationGuard } from "./_reservationGuard.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -3508,6 +3510,7 @@ await ensureNotificationReadsTable();
 await ensureBookingActivityTable();
 await ensureBookingAlternativesTable();
 await ensureTemporaryRoomAllocationsTable();
+await ensureReservationGuard(db);
 
 const createNotification = async (
   targetRole: string | null,
@@ -6144,8 +6147,7 @@ const isPastDateTime = (date: any, time: string) => {
     : date?.toString().trim().includes("T")
       ? date.toString().trim().slice(0, 10)
       : date?.toString().trim();
-  const value = new Date(`${normalizedDate}T${time}`);
-  return Number.isNaN(value.getTime()) || value.getTime() < Date.now();
+  return isPastCampusWindow(normalizedDate, time, getCampusDateTimeParts());
 };
 
 const timesOverlap = (
@@ -6275,6 +6277,7 @@ const getSharedAvailabilitySnapshot = async ({
     equipment,
     maintenance,
     approvedBookings,
+    pendingBookings,
     temporaryAllocations,
   ] = await Promise.all([
     db.prepare(`
@@ -6326,13 +6329,13 @@ const getSharedAvailabilitySnapshot = async ({
       FROM maintenance
     `).all() as Promise<any[]>,
     db.prepare("SELECT room_id, faculty_name, event_name, purpose, purpose_type, timing_override, date, start_time, end_time, status FROM bookings WHERE date = ? AND status = 'Approved'").all(date) as Promise<any[]>,
+    db.prepare("SELECT room_id, start_time, end_time FROM bookings WHERE date = ? AND status IN ('Pending', 'HOD Recommended')").all(date) as Promise<any[]>,
     db.prepare(`
       SELECT room_id, purpose, request_type, allocation_note, approved_date, start_time, end_time, status
       FROM temporary_room_allocations
       WHERE approved_date = ?
         AND status IN ('Upcoming', 'Active')
-        AND NOT (end_time <= ? OR start_time >= ?)
-    `).all(date, startTime, endTime) as Promise<any[]>,
+    `).all(date) as Promise<any[]>,
   ]);
 
   const normalizedRoomType = normalizeRoomTypeValue(roomType);
@@ -6416,10 +6419,7 @@ const getSharedAvailabilitySnapshot = async ({
     map.get(roomKey)?.push(schedule);
   };
 
-  const busySchedules = await getEffectiveSchedulesForDate(
-    date,
-    schedule => timesOverlap(schedule.start_time, schedule.end_time, startTime, endTime),
-  );
+  const busySchedules = await getEffectiveSchedulesForDate(date);
 
   const scheduleByRoomId = new Map<string, any[]>();
   busySchedules.forEach((schedule: any) => {
@@ -6442,7 +6442,6 @@ const getSharedAvailabilitySnapshot = async ({
 
   const approvedBookingsByRoomId = new Map<string, any[]>();
   approvedBookings
-    .filter((booking: any) => timesOverlap(booking.start_time, booking.end_time, startTime, endTime))
     .forEach((booking: any) => {
       const key = booking.room_id?.toString();
       if (!key) return;
@@ -6476,9 +6475,14 @@ const getSharedAvailabilitySnapshot = async ({
     const roomCapacity = parseInt(room.capacity, 10) || 0;
     const roomEquipment = (equipmentByRoomId.get(roomKey) || []).map((item: any) => item.name).filter(Boolean);
     const roomMaintenance = activeMaintenanceByRoomId.get(roomKey) || [];
-    const roomSchedules = scheduleByRoomId.get(roomKey) || [];
-    const roomBookings = approvedBookingsByRoomId.get(roomKey) || [];
-    const roomTemporaryAllocations = temporaryAllocationsByRoomId.get(roomKey) || [];
+    const allRoomSchedules = scheduleByRoomId.get(roomKey) || [];
+    const allRoomBookings = approvedBookingsByRoomId.get(roomKey) || [];
+    const allRoomTemporaryAllocations = temporaryAllocationsByRoomId.get(roomKey) || [];
+    const overlapsWindow = (item: any) => timesOverlap(item.start_time, item.end_time, startTime, endTime);
+    const roomSchedules = allRoomSchedules.filter(overlapsWindow);
+    const roomBookings = allRoomBookings.filter(overlapsWindow);
+    const roomTemporaryAllocations = allRoomTemporaryAllocations.filter(overlapsWindow);
+    const pendingRequestCount = pendingBookings.filter((item: any) => idsEqual(item.room_id, room.id) && overlapsWindow(item)).length;
     const roomDepartments = allocationNamesByRoomId.get(roomKey) || [];
     const currentDepartmentMatch = departmentId && allocationIdsByRoomId.get(roomKey)?.has(departmentId);
     const usageCount = roomSchedules.length + roomBookings.length;
@@ -6487,8 +6491,8 @@ const getSharedAvailabilitySnapshot = async ({
 
     let status = roomBookable ? "Available" : "Not Bookable";
     let statusReason = roomBookable
-      ? "Physically vacant for the selected date and time. Academic timing-profile rules are checked only when an Academic Regular booking is confirmed."
-      : "Physically vacant for the selected date and time, but this room is not configured as directly bookable.";
+      ? "Available according to recorded schedules, approved bookings and temporary allocations. Physical occupancy is not verified."
+      : "No recorded conflict in the selected window, but this room is not configured as directly bookable.";
     let currentUsage = "";
 
     if (roomMaintenance.length > 0 || room.status === "Maintenance") {
@@ -6496,9 +6500,6 @@ const getSharedAvailabilitySnapshot = async ({
       statusReason = roomMaintenance
         .map((item: any) => `${item.equipment_name || "Maintenance issue"}${item.issue_description ? ` - ${item.issue_description}` : ""}${item.status ? ` (${item.status})` : ""}${item.reported_date ? ` [Reported ${item.reported_date}]` : ""}`)
         .join("; ") || "Room is marked under maintenance.";
-    } else if (hasCapacityMismatch) {
-      status = "Capacity Mismatch";
-      statusReason = `Room capacity is ${roomCapacity}, below the required ${minCapacity}.`;
     } else if (roomSchedules.length > 0) {
       const sameSession = roomSchedules.length > 1 && roomSchedules.every((schedule: any) =>
         normalizeDuplicateValue(schedule.course_name) === normalizeDuplicateValue(roomSchedules[0]?.course_name) &&
@@ -6567,6 +6568,9 @@ const getSharedAvailabilitySnapshot = async ({
           `Reserved ${allocation.start_time}-${allocation.end_time}`,
         ].filter(Boolean).join(" • "))
         .join("; ");
+    } else if (hasCapacityMismatch && roomBookable) {
+      status = "Capacity Mismatch";
+      statusReason = `Room capacity is ${roomCapacity}, below the required ${minCapacity}.`;
     }
 
     let recommendationScore = 0;
@@ -6579,16 +6583,16 @@ const getSharedAvailabilitySnapshot = async ({
     }
 
     let nextAvailableSlot = "Available for selected time";
-    if (status !== "Available" && status !== "Best Suitable") {
-      const blockingEndTimes = [
-        ...roomSchedules.map((schedule: any) => schedule.end_time).filter(Boolean),
-        ...roomBookings.map((booking: any) => booking.end_time).filter(Boolean),
-      ].sort();
-      if (status === "Maintenance") {
-        nextAvailableSlot = "Available after maintenance clearance";
-      } else if (blockingEndTimes.length > 0) {
-        nextAvailableSlot = `${blockingEndTimes[blockingEndTimes.length - 1]} onwards`;
-      }
+    if (status === "Maintenance") nextAvailableSlot = "Available after maintenance clearance";
+    else if (!roomBookable) nextAvailableSlot = "Not directly bookable";
+    else if (status === "Capacity Mismatch") nextAvailableSlot = "Capacity does not meet requirement";
+    else if (status !== "Available") {
+      const toMinutes = (value: string) => { const [hours, minutes] = value.split(":").map(Number); return hours * 60 + minutes; };
+      const duration = toMinutes(endTime) - toMinutes(startTime);
+      const nextStart = findNextRecordedWindow(startTime, endTime, [...allRoomSchedules, ...allRoomBookings, ...allRoomTemporaryAllocations]);
+      nextAvailableSlot = nextStart
+        ? `${nextStart} for ${duration} minutes (recorded availability)`
+        : "No matching window found today";
     }
 
     return {
@@ -6614,6 +6618,7 @@ const getSharedAvailabilitySnapshot = async ({
       equipment: roomEquipment,
       recommendationScore,
       availableForBooking: status === "Available" && roomBookable,
+      pendingRequestCount,
       mappedToSelectedDepartment: Boolean(currentDepartmentMatch),
       aliases: getRoomAliasTokens(room.room_aliases),
       _sourceRoom: room,
@@ -6634,7 +6639,7 @@ const getSharedAvailabilitySnapshot = async ({
         normalizedEquipmentFilter && room.equipment.some((label: string) => normalizeDuplicateValue(label).includes(normalizedEquipmentFilter))
           ? `${equipmentFilter} is available.`
           : "",
-        "Physically vacant for the selected real-time window with no timetable clash, no approved booking, and not under maintenance.",
+        "No recorded timetable clash, approved booking or temporary allocation in the selected window; physical occupancy is not verified.",
       ].filter(Boolean).join(" "),
       currentUsage: `Recommendation rank #${index + 1}`,
     }));
@@ -8866,7 +8871,7 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
         const title = req.body.status === "HOD Recommended" ? "Request recommended" : `Request ${req.body.status}`;
         const actor = (req as any).user.name;
         const message = `${actor} updated ${existingItem.event_name || "a room request"} to ${req.body.status}.`;
-        await createRequesterNotification(updatedBooking, title, message);
+        await createRequesterNotification({ ...existingItem, ...req.body, id: existingItem.id }, title, message);
         if (req.body.status === "HOD Recommended") {
           await createNotification("Dean (P&M)", null, title, message);
           await createNotification("Deputy Dean (P&M)", null, title, message);
@@ -10522,7 +10527,7 @@ app.get("/api/rooms/vacant", authenticate, async (req, res) => {
 
     const vacantRooms = snapshot.rooms
       .filter((room: any) => room.availableForBooking)
-      .map((room: any) => room._sourceRoom);
+      .map((room: any) => ({ ...room._sourceRoom, pending_request_count: room.pendingRequestCount }));
 
     const busyTemporaryAllocations = await db.prepare(`
       SELECT room_id FROM temporary_room_allocations
@@ -10553,12 +10558,17 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
     return res.status(400).json({ error: "Date, start time, and end time are required." });
   }
 
-  if (isPastDateTime(date, startTime)) {
-    return res.status(400).json({ error: "Past availability checks are not allowed." });
+  if (![startTime, endTime].every(value => /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value))) {
+    return res.status(400).json({ error: "Start and end times must be valid times." });
   }
 
   if (startTime >= endTime) {
     return res.status(400).json({ error: "End time must be later than start time." });
+  }
+
+  const campusNow = getCampusDateTimeParts();
+  if (isPastDateTime(date, startTime) && (date < campusNow.date || endTime.slice(0, 5) <= campusNow.time)) {
+    return res.status(400).json({ error: "The selected availability window has already ended." });
   }
 
   const minCapacity = minCapacityRaw ? parseInt(minCapacityRaw, 10) : 0;

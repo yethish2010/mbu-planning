@@ -28,6 +28,17 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+const campusTimeZone = ((import.meta as any).env?.VITE_APP_TIMEZONE || 'Asia/Kolkata').toString();
+const getCampusClock = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: campusTimeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  const part = (name: string) => parts.find(value => value.type === name)?.value || '';
+  return { date: `${part('year')}-${part('month')}-${part('day')}`, time: `${part('hour')}:${part('minute')}` };
+};
+const isPastCampusSelection = (date: string, time: string) => {
+  const now = getCampusClock();
+  return date < now.date || (date === now.date && time < now.time);
+};
+
 const DIGITAL_TWIN_STATUS_ORDER = [
   'Available',
   'Occupied',
@@ -4755,7 +4766,7 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
         {!displayCollapsed && <p className="text-[10px] text-slate-400 mt-1 uppercase tracking-widest font-semibold">Infrastructure Management</p>}
       </div>
       
-      <nav className={`${displayCollapsed ? 'p-2' : 'p-4'} flex-1 overflow-y-auto space-y-1 custom-scrollbar`}>
+      <nav aria-label="Main navigation" tabIndex={0} className={`${displayCollapsed ? 'p-2' : 'p-4'} min-h-0 flex-1 overflow-y-auto overflow-x-hidden space-y-1 sidebar-scrollbar`}>
         {filteredMenu.map(item => renderMenuItem(item))}
       </nav>
 
@@ -12847,7 +12858,7 @@ function RoomManagement() {
         page += 1;
       } while (inventoryRooms.length < total);
 
-      const roomsInBuilding = inventoryRooms
+      const roomsInBuilding: any[] = inventoryRooms
         .filter(room => {
           const location = getRoomLocation(room);
           return idsMatch(location.building?.id, selectedBuilding.id);
@@ -13001,7 +13012,7 @@ function RoomManagement() {
         scopeRooms.filter(room => (room?.status || 'Available') === 'Available').length,
         scopeRooms.filter(room => room?.status === 'Maintenance').length,
       ];
-      const blockInventoryGroups = Array.from(roomsInBuilding.reduce((groups, room) => {
+      const blockInventoryGroups = Array.from(roomsInBuilding.reduce<Map<string, { block: any; building: any; label: string; rooms: any[] }>>((groups, room) => {
         const { block, building } = getRoomLocation(room);
         const key = block?.id?.toString() || `direct-${building?.id || selectedBuilding.id}`;
         const existing = groups.get(key) || {
@@ -13015,7 +13026,7 @@ function RoomManagement() {
         return groups;
       }, new Map<string, { block: any; building: any; label: string; rooms: any[] }>()).values())
         .sort((left, right) => left.label.localeCompare(right.label));
-      const floorInventoryGroups = Array.from(roomsInBuilding.reduce((groups, room) => {
+      const floorInventoryGroups = Array.from(roomsInBuilding.reduce<Map<string, { blockLabel: string; floorLabel: string; floorNumber: number; rooms: any[] }>>((groups, room) => {
         const { floor, block, building } = getRoomLocation(room);
         const blockLabel = block ? getBlockDisplayLabel(block, building) : 'Direct floors';
         const key = floor?.id?.toString() || `unassigned-${block?.id || building?.id || selectedBuilding.id}`;
@@ -13106,7 +13117,7 @@ function RoomManagement() {
             ];
         dashboardLinks.forEach(([address, text, hyperlink]) => {
           dashboard.getCell(address).value = { text, hyperlink };
-          dashboard.getCell(address).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+          dashboard.getCell(address).font = { bold: true, color: { argb: 'FF1D4ED8' }, underline: true };
         });
         if (reportHasBlockSummary) {
           dashboard.getCell('A10').value = 'Block drill-down';
@@ -13265,7 +13276,7 @@ function RoomManagement() {
           sheet.getCell('A8').value = { text: 'Open Details', hyperlink: `#'${detailSheetName}'!A1` };
           sheet.getCell('D8').value = { text: parentSummaryLabel, hyperlink: `#'${parentSummarySheetName}'!A1` };
           ['A8', 'D8'].forEach(address => {
-            sheet.getCell(address).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+            sheet.getCell(address).font = { bold: true, color: { argb: 'FF1D4ED8' }, underline: true };
           });
           const getScopedBreakdownRows = (bookable: boolean) => Array.from(scopedRooms
             .filter(room => isRoomBookable(room) === bookable)
@@ -13373,7 +13384,7 @@ function RoomManagement() {
             valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
           });
           blockSummarySheet.getCell(startRow + 5, 1).value = { text: 'Open Block Details', hyperlink: `#'${detailSheetName}'!A1` };
-          blockSummarySheet.getCell(startRow + 5, 1).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+          blockSummarySheet.getCell(startRow + 5, 1).font = { bold: true, color: { argb: 'FF1D4ED8' }, underline: true };
           const categoryRows = Array.from(scopedRooms.reduce((groups, room) => {
             const category = getInventoryCategoryLabel(room);
             const existing = groups.get(category) || [];
@@ -13586,7 +13597,7 @@ function RoomManagement() {
             valueCell.alignment = { horizontal: 'center', vertical: 'middle' };
           });
           floorSummarySheet.getCell(startRow + 5, 1).value = { text: 'Open Floor Details', hyperlink: `#'${detailSheetName}'!A1` };
-          floorSummarySheet.getCell(startRow + 5, 1).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+          floorSummarySheet.getCell(startRow + 5, 1).font = { bold: true, color: { argb: 'FF1D4ED8' }, underline: true };
           const getCategoryRows = (rooms: any[]) => Array.from(rooms.reduce((groups, room) => {
             const category = getInventoryCategoryLabel(room);
             const existing = groups.get(category) || [];
@@ -13696,14 +13707,14 @@ function RoomManagement() {
           const sectionRow = blockSummarySectionRows.get(group.label);
           if (sectionRow) {
             blockSummarySheet.getCell(index + 10, 9).value = { text: 'Open block summary', hyperlink: `#'Block Summary'!A${sectionRow}` };
-            blockSummarySheet.getCell(index + 10, 9).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+            blockSummarySheet.getCell(index + 10, 9).font = { bold: true, color: { argb: 'FF1D4ED8' }, underline: true };
           }
         });
         floorInventoryGroups.forEach((group, index) => {
           const sectionRow = floorSummarySectionRows.get(`${group.blockLabel}|${group.floorLabel}`);
           if (sectionRow) {
             floorSummarySheet.getCell(index + 10, 10).value = { text: 'Open floor summary', hyperlink: `#'Floor Summary'!A${sectionRow}` };
-            floorSummarySheet.getCell(index + 10, 10).font = { bold: true, color: { argb: 'FF1D4ED8', underline: true } };
+            floorSummarySheet.getCell(index + 10, 10).font = { bold: true, color: { argb: 'FF1D4ED8' }, underline: true };
           }
         });
         dashboard.columns.forEach((column, index) => { column.width = index === 0 ? 30 : 17; });
@@ -15860,33 +15871,6 @@ function BatchRoomAllocationManagement() {
     return payload;
   };
 
-  const submitDepartmentMapping = async (payload: any, _formData: any, editingItem: any) => {
-    if (editingItem) {
-      return apiJson(`/api/department_allocations/${editingItem.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-    }
-    const entries = Array.isArray(payload?.__bulk_entries) ? payload.__bulk_entries : [];
-    if (entries.length === 0) throw new Error('No Department Room Mapping records were prepared.');
-    const results = await upsertImportRecordsBulk('/api/department_allocations', entries);
-    const failures = results.filter((result: any) => !result?.ok);
-    const created = results.filter((result: any) => result?.action === 'created').length;
-    const updated = results.filter((result: any) => result?.action === 'updated').length;
-    if (failures.length > 0) {
-      const reasons = failures
-        .map((result: any) => result?.error || 'Server validation failed')
-        .filter((reason: string, index: number, all: string[]) => all.indexOf(reason) === index)
-        .slice(0, 3)
-        .join('\n• ');
-      alert(`Department Room Mapping completed with results: ${created} created, ${updated} updated, ${failures.length} failed.\n\nFailed reason(s):\n• ${reasons}`);
-    } else {
-      alert(`Department Room Mapping saved: ${created} created${updated ? `, ${updated} updated` : ''}.`);
-    }
-    return results[0]?.record || {};
-  };
-
   return (
     <div className="space-y-6">
       {isHodUser && (
@@ -16123,7 +16107,6 @@ function BatchRoomAllocationManagement() {
         }}
         prepareFormData={prepareFormData}
         prepareSubmitData={prepareSubmitData}
-        submitOverride={isDepartmentMappingMode ? submitDepartmentMapping : undefined}
         enableServerPagination
         serverSearchFields={['allocation_id', 'program', 'batch', 'specialization', 'academic_year', 'year_of_study', 'semester', 'allocation_mode', 'allocation_pattern', 'split_group_id', 'room_type', 'notes']}
         serverSortKey="start_date"
@@ -16136,6 +16119,27 @@ function BatchRoomAllocationManagement() {
 
 function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
   const { user } = useAuth();
+  const submitDepartmentMapping = async (payload: any, _formData: any, editingItem: any) => {
+    if (editingItem) {
+      return apiJson(`/api/department_allocations/${editingItem.id}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+    }
+    const entries = Array.isArray(payload?.__bulk_entries) ? payload.__bulk_entries : [];
+    if (entries.length === 0) throw new Error('No Department Room Mapping records were prepared.');
+    const results = await upsertImportRecordsBulk('/api/department_allocations', entries);
+    const failures = results.filter((result: any) => !result?.ok);
+    const created = results.filter((result: any) => result?.action === 'created').length;
+    const updated = results.filter((result: any) => result?.action === 'updated').length;
+    if (failures.length > 0) {
+      const reasons = failures.map((result: any) => result?.error || 'Server validation failed')
+        .filter((reason: string, index: number, all: string[]) => all.indexOf(reason) === index).slice(0, 3).join('\n• ');
+      alert(`Department Room Mapping completed with results: ${created} created, ${updated} updated, ${failures.length} failed.\n\nFailed reason(s):\n• ${reasons}`);
+    } else {
+      alert(`Department Room Mapping saved: ${created} created${updated ? `, ${updated} updated` : ''}.`);
+    }
+    return results[0]?.record || {};
+  };
   const [schools, setSchools] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [hodUsers, setHodUsers] = useState<any[]>([]);
@@ -18335,6 +18339,7 @@ function RoomMappingManagement({ mode }: { mode: 'department' | 'hod' }) {
         }}
         prepareFormData={prepareFormData}
         prepareSubmitData={prepareSubmitData}
+        submitOverride={isDepartmentMappingMode ? submitDepartmentMapping : undefined}
         enableServerPagination
         serverSearchFields={['semester', 'room_type', 'capacity', 'notes']}
         serverSortKey="semester"
@@ -19563,13 +19568,8 @@ function BookingManagement() {
   const navigate = useNavigate();
   const location = useLocation();
   const initialBookingSearchRef = useRef(false);
-  const getToday = () => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = (now.getMonth() + 1).toString().padStart(2, '0');
-    const day = now.getDate().toString().padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
+  const reviewedBookingPendingWindow = useRef('');
+  const getToday = () => getCampusClock().date;
 
   const addHoursToTime = (time: string, duration: string) => {
     const [hours, minutes] = time.split(':').map(Number);
@@ -19875,12 +19875,10 @@ function BookingManagement() {
     && Boolean(selectedBookingTimingProfile && selectedBookingTimingSlots.length > 0)
     && !bookingSlotWindows.some(window => window.start_time === searchCriteria.time && window.end_time === manualBookingEndTime);
   const isPastSearchContext = () => {
-    const selected = new Date(`${searchCriteria.date}T${searchCriteria.time}`);
-    return selected.getTime() < Date.now();
+    return isPastCampusSelection(searchCriteria.date, searchCriteria.time);
   };
   const isPastSelectedBookingWindow = () => {
-    const selected = new Date(`${searchCriteria.date}T${bookingStartTime}`);
-    return selected.getTime() < Date.now();
+    return isPastCampusSelection(searchCriteria.date, bookingStartTime);
   };
 
   useEffect(() => {
@@ -20432,6 +20430,7 @@ function BookingManagement() {
 
   const openBookingModal = (bookingRooms: any[], combined = false) => {
     setBookingMessage(null);
+    reviewedBookingPendingWindow.current = '';
     setSelectedBookingSlotWindowKey('');
     setBookingForm({
       eventName: '',
@@ -20532,6 +20531,27 @@ function BookingManagement() {
     const requestGroupId = bookingDates.length > 1 || bookingModal.rooms.length > 1
       ? `REQ-GROUP-${Date.now()}`
       : null;
+    if (bookingForm.requestType !== 'Additional Room') {
+      try {
+        let pendingCount = 0;
+        for (const date of bookingDates) {
+          const params = new URLSearchParams({ date, startTime: bookingStartTime, endTime: bookingEndTime });
+          const snapshot = await apiJson(`/api/live-availability?${params.toString()}`);
+          const unavailable = bookingModal.rooms.find(room => !(snapshot.rooms || []).some((item: any) => idsMatch(item.id, room.id) && item.availableForBooking));
+          if (unavailable) throw new Error(`Room ${getRoomDisplayLabel(unavailable, rooms)} is no longer available for ${date}, ${bookingStartTime}–${bookingEndTime}.`);
+          pendingCount += bookingModal.rooms.reduce((total, room) => total + Number((snapshot.rooms || []).find((item: any) => idsMatch(item.id, room.id))?.pendingRequestCount || 0), 0);
+        }
+        const windowKey = `${bookingDates.join(',')}|${bookingStartTime}|${bookingEndTime}|${bookingModal.rooms.map(room => room.id).join(',')}|${pendingCount}`;
+        if (pendingCount > 0 && reviewedBookingPendingWindow.current !== windowKey) {
+          reviewedBookingPendingWindow.current = windowKey;
+          setBookingMessage({ type: 'error', text: `${pendingCount} pending request(s) overlap these rooms and times. They do not reserve a room. Submit again if you wish to continue.` });
+          return;
+        }
+      } catch (error: any) {
+        setBookingMessage({ type: 'error', text: error?.message || 'Could not verify the final booking window.' });
+        return;
+      }
+    }
     const errors: string[] = [];
     const roomsToSubmit = bookingForm.requestType === 'Additional Room'
       ? [{ id: null, room_type: searchCriteria.roomType || 'Additional Room Requirement', room_number: 'Allocation Pending' }]
@@ -21006,7 +21026,7 @@ function BookingManagement() {
           Find Vacant Rooms
         </h3>
         <div className="mb-6 rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          <span className="font-bold">Booking-first workspace.</span> This page shows only currently vacant rooms and best-fit options so you can submit a booking quickly.
+          <span className="font-bold">Booking and approval workspace.</span> Search rooms, submit requests, and follow their allocation and approval.
           <span className="ml-1">
             Need a full room-status overview first? Visit <Link to="/live-availability" className="font-bold underline">Live Availability</Link>.
           </span>
@@ -21344,6 +21364,7 @@ function BookingManagement() {
                     <p className="text-xs text-blue-600 mb-2">Aliases: {getRoomAliasList(room).join(', ')}</p>
                   )}
                   <p className="text-xs text-slate-500 mb-4">Equipment: {getRoomEquipment(room.id).join(', ') || 'No equipment recorded'}</p>
+                  {room.pending_request_count > 0 && <p className="text-xs text-amber-700 mb-3">{room.pending_request_count} pending request(s) for this window; not a reservation.</p>}
                   <div className="flex gap-2">
                     <button
                       onClick={() => openBookingModal([room])}
@@ -22364,10 +22385,15 @@ function LiveRoomAvailability() {
   const [loadingResults, setLoadingResults] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{ type: 'success' | 'error', text: string } | null>(null);
+  const [lastAvailabilityCheck, setLastAvailabilityCheck] = useState<Date | null>(null);
+  const [checkedAvailabilityFilters, setCheckedAvailabilityFilters] = useState<string>('');
+  const availabilityRequestId = useRef(0);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [expandedRoomId, setExpandedRoomId] = useState<string | number | null>(null);
   const [bookingRoom, setBookingRoom] = useState<any | null>(null);
+  const [submittingLiveBooking, setSubmittingLiveBooking] = useState(false);
   const [selectedLiveBookingSlotWindowKey, setSelectedLiveBookingSlotWindowKey] = useState('');
+  const reviewedPendingWindow = useRef('');
   const [bookingForm, setBookingForm] = useState({
     eventName: '',
     purpose: '',
@@ -22377,22 +22403,16 @@ function LiveRoomAvailability() {
     notes: '',
   });
   const [filters, setFilters] = useState(() => {
-    const now = new Date();
-    const rounded = new Date(now);
-    const minutes = rounded.getMinutes();
-    const roundedMinutes = minutes < 15 ? 0 : minutes < 45 ? 30 : 60;
-    if (roundedMinutes === 60) {
-      rounded.setHours(rounded.getHours() + 1, 0, 0, 0);
-    } else {
-      rounded.setMinutes(roundedMinutes, 0, 0);
-    }
-    const startTime = `${rounded.getHours().toString().padStart(2, '0')}:${rounded.getMinutes().toString().padStart(2, '0')}`;
-    const endTimeDate = new Date(rounded);
-    endTimeDate.setHours(endTimeDate.getHours() + 1);
-    const endTime = `${endTimeDate.getHours().toString().padStart(2, '0')}:${endTimeDate.getMinutes().toString().padStart(2, '0')}`;
+    const campusNow = getCampusClock();
+    const rounded = new Date(`${campusNow.date}T${campusNow.time}:00Z`);
+    rounded.setUTCMinutes(rounded.getUTCMinutes() < 30 ? 30 : 60, 0, 0);
+    if (rounded.getUTCHours() === 23 && rounded.getUTCMinutes() === 30) rounded.setUTCHours(24, 0, 0, 0);
+    const startTime = rounded.toISOString().slice(11, 16);
+    const endTimeDate = new Date(rounded.getTime() + 60 * 60 * 1000);
+    const endTime = endTimeDate.toISOString().slice(11, 16);
 
     return {
-      date: formatLocalDate(rounded),
+      date: rounded.toISOString().slice(0, 10),
       startTime,
       endTime,
       campusId: '',
@@ -22574,6 +22594,7 @@ function LiveRoomAvailability() {
 
   const fetchAvailability = async (activeFilters = filters) => {
     const startedAt = performance.now();
+    const requestId = ++availabilityRequestId.current;
     try {
       setLoadingResults(true);
       setError('');
@@ -22592,17 +22613,22 @@ function LiveRoomAvailability() {
       if (activeFilters.equipment) params.set('equipment', activeFilters.equipment);
       if (isVacantRoomsView) params.set('availableOnly', '1');
       const data = await apiJson(`/api/live-availability?${params.toString()}`);
+      if (requestId !== availabilityRequestId.current) return;
       setResults({
         summary: data.summary || results.summary,
         recommendedRooms: Array.isArray(data.recommendedRooms) ? data.recommendedRooms : [],
         rooms: Array.isArray(data.rooms) ? data.rooms : [],
       });
+      setCheckedAvailabilityFilters(JSON.stringify(activeFilters));
+      setLastAvailabilityCheck(new Date());
       void trackModuleLoadMetric('LiveRoomAvailability', 'data-load', performance.now() - startedAt, Array.isArray(data.rooms) ? data.rooms.length : 0);
     } catch (err: any) {
+      if (requestId !== availabilityRequestId.current) return;
       setError(err.message || 'Failed to load live availability.');
-      setResults((prev: any) => ({ ...prev, recommendedRooms: [], rooms: [] }));
+      setLastAvailabilityCheck(null);
+      setResults((prev: any) => ({ ...prev, summary: Object.fromEntries(Object.keys(prev.summary || {}).map(key => [key, 0])), recommendedRooms: [], rooms: [] }));
     } finally {
-      setLoadingResults(false);
+      if (requestId === availabilityRequestId.current) setLoadingResults(false);
     }
   };
 
@@ -22614,6 +22640,17 @@ function LiveRoomAvailability() {
     loadedAvailabilityPathRef.current = availabilityPath;
     void fetchAvailability();
   }, [loadingLookups, isVacantRoomsView]);
+
+  const filtersNeedCheck = checkedAvailabilityFilters !== JSON.stringify(filters);
+  useEffect(() => {
+    if (loadingLookups || filtersNeedCheck || !lastAvailabilityCheck || bookingRoom) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void fetchAvailability();
+    };
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [loadingLookups, filtersNeedCheck, checkedAvailabilityFilters, isVacantRoomsView, Boolean(bookingRoom)]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -22696,7 +22733,12 @@ function LiveRoomAvailability() {
   };
 
   const openBookingModal = (room: any) => {
+    if (filtersNeedCheck || !lastAvailabilityCheck || loadingResults) {
+      setNotice({ type: 'error', text: 'Check availability for the current filters before selecting a room.' });
+      return;
+    }
     setBookingRoom(room);
+    reviewedPendingWindow.current = '';
     setSelectedLiveBookingSlotWindowKey('');
     setBookingForm({
       eventName: '',
@@ -22709,7 +22751,7 @@ function LiveRoomAvailability() {
   };
 
   const handleBookingSubmit = async () => {
-    if (!bookingRoom) return;
+    if (!bookingRoom || submittingLiveBooking) return;
     if (!bookingForm.eventName.trim()) {
       setNotice({ type: 'error', text: 'Event name is required to submit the booking request.' });
       return;
@@ -22718,12 +22760,21 @@ function LiveRoomAvailability() {
       setNotice({ type: 'error', text: 'Please choose a department before booking the room.' });
       return;
     }
-    if (new Date(`${filters.date}T${liveBookingStartTime}`).getTime() < Date.now()) {
-      setNotice({ type: 'error', text: 'Please choose a current or future booking slot.' });
-      return;
-    }
-
+    setSubmittingLiveBooking(true);
+    setNotice(null);
     try {
+      const checkParams = new URLSearchParams({ date: filters.date, startTime: liveBookingStartTime, endTime: liveBookingEndTime });
+      const latest = await apiJson(`/api/live-availability?${checkParams.toString()}`);
+      const checkedRoom = (latest.rooms || []).find((room: any) => idsMatch(room.id, bookingRoom.id));
+      if (!checkedRoom?.availableForBooking) {
+        throw new Error('This room is no longer available for the final booking window. Please select another room or time.');
+      }
+      const windowKey = `${bookingRoom.id}|${filters.date}|${liveBookingStartTime}|${liveBookingEndTime}|${checkedRoom.pendingRequestCount || 0}`;
+      if (checkedRoom.pendingRequestCount > 0 && reviewedPendingWindow.current !== windowKey) {
+        reviewedPendingWindow.current = windowKey;
+        setNotice({ type: 'error', text: `${checkedRoom.pendingRequestCount} pending request(s) overlap the final window. They are not reservations. Submit again if you wish to continue.` });
+        return;
+      }
       const status = canDirectDecideBookings ? 'Approved' : 'Pending';
       await apiJson('/api/bookings', {
         method: 'POST',
@@ -22748,10 +22799,12 @@ function LiveRoomAvailability() {
         }),
       });
       setBookingRoom(null);
-      setNotice({ type: 'success', text: `Booking request submitted for room ${bookingRoom.roomNumber}${liveTimingOverrideBooking ? ' as a temporary override.' : '.'}` });
       await fetchAvailability();
+      setNotice({ type: 'success', text: `Booking request submitted for room ${bookingRoom.roomNumber}${liveTimingOverrideBooking ? ' as a temporary override.' : '.'}` });
     } catch (err: any) {
       setNotice({ type: 'error', text: err.message || 'Booking request failed.' });
+    } finally {
+      setSubmittingLiveBooking(false);
     }
   };
 
@@ -22759,16 +22812,16 @@ function LiveRoomAvailability() {
   const liveAvailabilitySummaryCards = [
     {
       label: 'Total Inventory',
-      value: results.summary.inventoryRooms || results.summary.totalRooms,
+      value: results.summary.inventoryRooms ?? 0,
       color: 'text-slate-700',
       bg: 'bg-white',
       helper: results.summary.hierarchyExcludedRooms > 0
-        ? `${results.summary.hierarchyExcludedRooms} room${results.summary.hierarchyExcludedRooms === 1 ? '' : 's'} missing hierarchy links`
-        : 'All rooms from the master inventory',
+        ? `Campus-wide inventory; ${results.summary.hierarchyExcludedRooms} missing hierarchy links`
+        : 'Campus-wide master inventory, before filters',
     },
     {
-      label: 'Operational Rooms',
-      value: results.summary.operationalRooms || results.summary.totalRooms,
+      label: 'Campus Operational Rooms',
+      value: results.summary.operationalRooms ?? 0,
       color: 'text-slate-700',
       bg: 'bg-slate-50',
       helper: [
@@ -22783,7 +22836,7 @@ function LiveRoomAvailability() {
       bg: 'bg-emerald-50',
       helper: results.summary.bestSuitable > 0
         ? `${results.summary.bestSuitable} recommended room${results.summary.bestSuitable === 1 ? '' : 's'} already included`
-        : 'Physically free in the selected time window',
+        : 'No recorded conflict in the selected window',
     },
     {
       label: 'Recommended',
@@ -22797,7 +22850,7 @@ function LiveRoomAvailability() {
       value: results.summary.occupied,
       color: 'text-rose-700',
       bg: 'bg-rose-50',
-      helper: 'Live timetable occupancy',
+      helper: 'Recorded timetable sessions',
     },
     {
       label: 'Event Booked',
@@ -22871,8 +22924,8 @@ function LiveRoomAvailability() {
             <h2 className="text-2xl font-bold text-slate-800">{isVacantRoomsView ? 'Vacant Rooms' : 'Live Room Availability'}</h2>
             <p className="text-sm text-slate-500 mt-1">
               {isVacantRoomsView
-                ? 'View only rooms that are physically free in the selected date and time window.'
-                : 'Monitor live room status across the campus, then book only after you confirm the room context.'}
+                ? 'View bookable rooms without a recorded conflict in the selected window.'
+                : 'Review recorded room status for the selected date and time, then request a booking.'}
             </p>
           </div>
           <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
@@ -22899,8 +22952,15 @@ function LiveRoomAvailability() {
           </div>
         )}
 
+        {isVacantRoomsView && (
+          <div className="mb-6 rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-800">
+            Find bookable rooms here. <Link to="/live-availability" className="font-bold underline">Live Availability</Link> shows all room statuses.
+            {canBookRooms && <> Use <Link to="/bookings" className="font-bold underline">Room Bookings</Link> to follow requests and approvals.</>}
+          </div>
+        )}
+
         <div className="mb-6 rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          <span className="font-bold">Real-time vacancy rule.</span> Live Availability shows rooms that are physically free in the exact requested clock-time window, irrespective of department timing profiles.
+          <span className="font-bold">Recorded availability.</span> Status uses recorded schedules, approved bookings, temporary allocations and maintenance. Physical occupancy is not verified; pending requests are not reservations.
           <span className="ml-1">
             Timing-profile rules are applied only when you confirm an <span className="font-bold">Academic Regular</span> booking.
           </span>
@@ -22942,7 +23002,7 @@ function LiveRoomAvailability() {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
           <div>
             <label className="block text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 mb-2">Date</label>
-            <input type="date" value={filters.date} min={formatLocalDate(new Date())} onChange={e => setFilters(prev => ({ ...prev, date: e.target.value }))} className="w-full px-3 py-2.5 border border-slate-200 rounded-xl bg-slate-50" />
+            <input type="date" value={filters.date} min={getCampusClock().date} onChange={e => setFilters(prev => ({ ...prev, date: e.target.value }))} className="w-full px-3 py-2.5 border border-slate-200 rounded-xl bg-slate-50" />
           </div>
           <div>
             <label className="block text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 mb-2">Start Time</label>
@@ -23051,6 +23111,11 @@ function LiveRoomAvailability() {
             Clear Filters
           </button>
         </div>
+        <p className="mt-3 text-xs text-slate-600" role="status">
+          {lastAvailabilityCheck ? `Last checked: ${lastAvailabilityCheck.toLocaleString()} (your device time). Refreshes every minute while this page is visible.` : 'Availability has not been checked yet.'}
+          {filtersNeedCheck && lastAvailabilityCheck ? ' Filters changed: click Check Live Availability to update the results.' : ''}
+        </p>
+        <p className="mt-1 text-xs text-slate-500">Room times use {campusTimeZone}. Status counts use the checked filters and your room access. Inventory totals are campus-wide.</p>
       </div>
 
       {Number(results.summary.hierarchyExcludedRooms || 0) > 0 && (
@@ -23122,7 +23187,7 @@ function LiveRoomAvailability() {
         <div className="flex items-center justify-between mb-5">
           <div>
             <h3 className="text-xl font-bold text-slate-800">{isVacantRoomsView ? 'Best-Fit Vacant Rooms' : 'Recommended Booking Options'}</h3>
-            <p className="text-sm text-slate-500 mt-1">Secondary shortcuts drawn from rooms that are physically vacant in the selected real-time window.</p>
+            <p className="text-sm text-slate-500 mt-1">Recommended rooms without a recorded conflict in the selected window.</p>
           </div>
           <div className="px-3 py-1 rounded-full bg-violet-50 text-violet-700 text-xs font-bold">{visibleRecommendedRooms.length} suggestions</div>
         </div>
@@ -23143,6 +23208,7 @@ function LiveRoomAvailability() {
                   <p><span className="font-bold text-slate-700">Capacity:</span> {room.capacity}</p>
                   <p><span className="font-bold text-slate-700">Department:</span> {room.departmentName || 'Unmapped'}</p>
                   <p><span className="font-bold text-slate-700">Equipment:</span> {room.equipment.join(', ') || 'No equipment recorded'}</p>
+                  {room.pendingRequestCount > 0 && <p className="text-amber-700">{room.pendingRequestCount} pending request(s); not reserved.</p>}
                   <p className="text-violet-700 font-medium">{room.statusReason}</p>
                 </div>
                 {canBookRooms && (
@@ -23167,7 +23233,7 @@ function LiveRoomAvailability() {
         <div className="flex items-center justify-between mb-5">
           <div>
             <h3 className="text-xl font-bold text-slate-800">{isVacantRoomsView ? 'Vacant Rooms by Building, Block and Floor' : 'Live Availability Map'}</h3>
-            <p className="text-sm text-slate-500 mt-1">{isVacantRoomsView ? 'Only rooms that are physically vacant and directly bookable in the selected time window are shown. Support-only spaces are excluded.' : 'Primary operational view grouped by building, block/direct floors, and floor using actual requested-time vacancy rather than timing-profile slot visibility. Support-only spaces like restrooms, stores, and utilities are excluded.'}</p>
+            <p className="text-sm text-slate-500 mt-1">{isVacantRoomsView ? 'Bookable rooms without a recorded conflict are shown. Support-only spaces are excluded.' : 'Room statuses are based on recorded information and grouped by building and floor. Support-only spaces are excluded.'}</p>
           </div>
           <div className="text-xs font-bold uppercase tracking-[0.2em] text-slate-400">{roomDrilldownMatchedRooms.length} rooms</div>
         </div>
@@ -23206,6 +23272,7 @@ function LiveRoomAvailability() {
                         <td className="px-4 py-4 text-sm text-slate-600">{room.capacity}</td>
                         <td className="px-4 py-4">
                           <span className={cn('px-3 py-1 rounded-full text-[11px] font-bold border', theme.badge)}>{room.status}</span>
+                          {room.pendingRequestCount > 0 && <div className="mt-1 text-xs text-amber-700">{room.pendingRequestCount} pending; not reserved</div>}
                         </td>
                         <td className="px-4 py-4 text-sm text-slate-600">{room.currentUsage || '-'}</td>
                         <td className="px-4 py-4 text-sm text-slate-600">{room.nextAvailableSlot || '-'}</td>
@@ -23262,6 +23329,7 @@ function LiveRoomAvailability() {
                           <p><span className="font-bold text-slate-700">Capacity:</span> {room.capacity}</p>
                           <p><span className="font-bold text-slate-700">Department Allocation:</span> {room.departmentName || 'Unmapped'}</p>
                           <p><span className="font-bold text-slate-700">Current Status:</span> {room.currentUsage || room.status}</p>
+                          {room.pendingRequestCount > 0 && <p className="text-amber-700">{room.pendingRequestCount} pending request(s); not reserved.</p>}
                           <p><span className="font-bold text-slate-700">Next Available:</span> {room.nextAvailableSlot || '-'}</p>
                           <p><span className="font-bold text-slate-700">Equipment:</span> {room.equipment.join(', ') || 'No equipment recorded'}</p>
                           {room.aliases?.length > 0 && <p className="text-xs text-blue-600">Aliases: {room.aliases.join(', ')}</p>}
@@ -23306,9 +23374,11 @@ function LiveRoomAvailability() {
               </button>
             </div>
             <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+              {notice?.type === 'error' && <div role="alert" className="md:col-span-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{notice.text}</div>}
               <div className="md:col-span-2 rounded-xl bg-slate-50 border border-slate-100 px-4 py-3 text-sm text-slate-600">
-                This reuses the existing booking request flow and prefills the selected room, date, and time for faster submission. Physical vacancy is already confirmed for the requested window; Academic Regular requests may still need slot-aligned confirmation at submit time.
+                The final room and time will be checked against current records when submitted. Pending requests do not reserve a room; physical occupancy is not verified.
               </div>
+              {bookingRoom.pendingRequestCount > 0 && <div className="md:col-span-2 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">{bookingRoom.pendingRequestCount} pending request(s) overlap the originally searched window. They are not reservations; the final window is checked again on submission.</div>}
               {selectedLiveBookingTimingProfile && (
                 <div className={cn(
                   'md:col-span-2 rounded-xl px-4 py-3 text-sm',
@@ -23387,7 +23457,7 @@ function LiveRoomAvailability() {
             </div>
             <div className="px-6 py-5 border-t border-slate-100 flex gap-3">
               <button onClick={() => setBookingRoom(null)} className="flex-1 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold hover:bg-slate-200">Cancel</button>
-              <button onClick={() => void handleBookingSubmit()} className="flex-1 py-3 rounded-xl bg-emerald-500 text-white font-bold hover:bg-emerald-600">Submit Booking</button>
+              <button disabled={submittingLiveBooking} onClick={() => void handleBookingSubmit()} className="flex-1 py-3 rounded-xl bg-emerald-500 text-white font-bold hover:bg-emerald-600 disabled:opacity-50">{submittingLiveBooking ? 'Checking...' : 'Submit Booking'}</button>
             </div>
           </div>
         </div>
