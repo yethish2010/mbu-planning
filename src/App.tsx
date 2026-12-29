@@ -17,6 +17,7 @@ import Hls from 'hls.js';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import * as XLSX from 'xlsx';
+import { loadIndependentLookups } from './lookup-loading';
 
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, 
@@ -2368,7 +2369,9 @@ const apiJson = async (url: string, options?: RequestInit) => {
       window.sessionStorage.removeItem('mbu-planning-auth-token');
       window.dispatchEvent(new Event('auth:expired'));
     }
-    throw new Error(data?.error || res.statusText || 'Request failed');
+    const error = new Error(data?.error || res.statusText || 'Request failed') as Error & { status?: number };
+    error.status = res.status;
+    throw error;
   }
   return data;
 };
@@ -2433,10 +2436,15 @@ const fetchSharedLookupJson = async (path: string) => {
   const cached = sharedLookupCache.get(path);
   if (cached) return cached;
 
-  const request = apiJson(path).catch((error) => {
-    sharedLookupCache.delete(path);
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 25000);
+  const request = apiJson(path, { signal: controller.signal }).then(data => {
+    if (!Array.isArray(data)) throw new Error(`Invalid lookup response for ${path}`);
+    return data;
+  }).catch((error) => {
+    if (sharedLookupCache.get(path) === request) sharedLookupCache.delete(path);
     throw error;
-  });
+  }).finally(() => window.clearTimeout(timeout));
   sharedLookupCache.set(path, request);
   return request;
 };
@@ -4510,6 +4518,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = (userData: any) => {
+    invalidateSharedLookupCache();
     setUser(userData);
     setAuthServiceMessage('');
   };
@@ -4518,6 +4527,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   };
   const logout = () => {
     fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).then(() => {
+      invalidateSharedLookupCache();
       window.sessionStorage.removeItem('mbu-planning-auth-token');
       setUser(null);
     });
@@ -11949,6 +11959,9 @@ function RoomManagement() {
   const [catalogRoomTypes, setCatalogRoomTypes] = useState<any[]>([]);
   const [catalogUsageCategories, setCatalogUsageCategories] = useState<any[]>([]);
   const [catalogMappings, setCatalogMappings] = useState<any[]>([]);
+  const [locationLoading, setLocationLoading] = useState(true);
+  const [locationErrors, setLocationErrors] = useState<string[]>([]);
+  const locationLoadVersion = useRef(0);
   const [roomFilters, setRoomFilters] = useState({
     campus_id: '',
     building_id: '',
@@ -11961,21 +11974,33 @@ function RoomManagement() {
     setRooms(Array.isArray(roomData) ? roomData : []);
   };
 
+  const loadRoomLocations = async () => {
+    const version = ++locationLoadVersion.current;
+    setLocationLoading(true);
+    setLocationErrors([]);
+    const setters: Record<string, (items: any[]) => void> = {
+      '/api/campuses': setCampuses, '/api/floors': setFloors,
+      '/api/blocks': setBlocks, '/api/buildings': setBuildings,
+    };
+    const results = await loadIndependentLookups(Object.keys(setters), fetchSharedLookupJson, (path, items) => {
+      if (locationLoadVersion.current === version) setters[path](items);
+    });
+    if (locationLoadVersion.current !== version) return;
+    setLocationErrors(results.filter(result => result.error).map(result => result.path.replace('/api/', '')));
+    setLocationLoading(false);
+  };
+
   useEffect(() => {
     invalidateSharedLookupCache(['/api/campuses', '/api/floors', '/api/blocks', '/api/buildings', '/api/rooms', '/api/cameras', '/api/room_type_catalog', '/api/room_usage_categories', '/api/room_type_usage_mappings']);
-    fetchSharedLookupJsons(['/api/campuses', '/api/floors', '/api/blocks', '/api/buildings']).then(([campusData, floorData, blockData, buildingData]) => {
-      setCampuses(Array.isArray(campusData) ? campusData : []);
-      setFloors(Array.isArray(floorData) ? floorData : []);
-      setBlocks(Array.isArray(blockData) ? blockData : []);
-      setBuildings(Array.isArray(buildingData) ? buildingData : []);
-    });
-    refreshRooms();
-    fetchSharedLookupJson('/api/cameras').then(data => setCameras(Array.isArray(data) ? data : []));
+    void loadRoomLocations();
+    void refreshRooms().catch(console.error);
+    fetchSharedLookupJson('/api/cameras').then(data => setCameras(Array.isArray(data) ? data : [])).catch(console.error);
     fetchSharedLookupJsons(['/api/room_type_catalog', '/api/room_usage_categories', '/api/room_type_usage_mappings']).then(([typeData, categoryData, mappingData]) => {
       setCatalogRoomTypes(Array.isArray(typeData) ? typeData : []);
       setCatalogUsageCategories(Array.isArray(categoryData) ? categoryData : []);
       setCatalogMappings(Array.isArray(mappingData) ? mappingData : []);
-    });
+    }).catch(console.error);
+    return () => { locationLoadVersion.current += 1; };
   }, []);
 
   const getRoomLocation = (room: any) => {
@@ -12035,7 +12060,10 @@ function RoomManagement() {
   const roomServerQueryParams = Object.fromEntries(
     Object.entries(roomFilters).filter(([, value]) => !!value)
   ) as Record<string, string>;
-  const roomFilterControls = (
+  const roomFilterControls = (<>
+    {locationLoading && <p role="status" className="text-sm text-slate-600">Loading campus, building, block and floor options…</p>}
+    {locationErrors.length > 0 && <p role="alert" className="text-sm text-rose-700">Could not load {locationErrors.join(', ')}. Existing room records have not been changed. <button type="button" className="font-bold underline" onClick={() => void loadRoomLocations()}>Retry location options</button></p>}
+    {!locationLoading && locationErrors.length === 0 && <button type="button" className="text-sm font-semibold text-slate-600 underline" onClick={() => { invalidateSharedLookupCache(['/api/campuses', '/api/buildings', '/api/blocks', '/api/floors']); void loadRoomLocations(); }}>Refresh location options</button>}
     <div className={cn('grid grid-cols-1 gap-3 items-end', showRoomBlockFilter ? 'md:grid-cols-5' : 'md:grid-cols-4')}>
       <div>
         <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Campus</label>
@@ -12120,7 +12148,7 @@ function RoomManagement() {
       >
         Clear Filters
       </button>
-    </div>
+    </div></>
   );
 
   const normalizeRoomFormPayload = (data: any, roomPool = rooms, parentRoomOverride?: any) => {
@@ -12277,7 +12305,7 @@ function RoomManagement() {
         const floor = floors.find(f => idsMatch(f.id, item?.floor_id));
         const block = blocks.find(b => idsMatch(b.id, floor?.block_id));
         const building = buildings.find(b => idsMatch(b.id, block?.building_id));
-        return building?.name || 'Unknown';
+        return building?.name || (locationLoading ? 'Loading…' : locationErrors.length ? 'Location unavailable' : 'Unknown');
       },
     },
     {
@@ -12309,6 +12337,8 @@ function RoomManagement() {
         const floor = floors.find(f => idsMatch(f.id, item?.floor_id));
         const block = blocks.find(b => idsMatch(b.id, floor?.block_id));
         const building = buildings.find(b => idsMatch(b.id, block?.building_id));
+        if (!block && locationLoading) return 'Loading…';
+        if (!block && locationErrors.length) return 'Location unavailable';
         return getBlockDisplayLabel(block, building);
       },
     },
@@ -12339,7 +12369,11 @@ function RoomManagement() {
       },
       render: (item: any) => {
         const floor = floors.find(f => idsMatch(f.id, item?.floor_id));
-        return floor ? getFloorDisplayLabel(floor, blocks, buildings) : 'Unknown Floor';
+        const block = blocks.find(b => idsMatch(b.id, floor?.block_id));
+        const building = buildings.find(b => idsMatch(b.id, block?.building_id));
+        if ((!floor || !block || !building) && locationLoading) return 'Loading…';
+        if ((!floor || !block || !building) && locationErrors.length) return 'Location unavailable';
+        return floor ? getFloorDisplayLabel(floor, blocks, buildings) : locationLoading ? 'Loading…' : locationErrors.length ? 'Location unavailable' : 'Unknown Floor';
       },
     },
     {
@@ -19722,6 +19756,9 @@ function BookingManagement() {
   const [equipment, setEquipment] = useState<any[]>([]);
   const [bookingFilterOptions, setBookingFilterOptions] = useState<{ roomTypes: string[]; equipment: string[] }>({ roomTypes: [], equipment: [] });
   const [bookingFilterOptionsError, setBookingFilterOptionsError] = useState(false);
+  const [bookingLookupErrors, setBookingLookupErrors] = useState<string[]>([]);
+  const [bookingLookupRetry, setBookingLookupRetry] = useState(0);
+  const [bookingLookupsLoading, setBookingLookupsLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [showRoomSearch, setShowRoomSearch] = useState(false);
@@ -19841,12 +19878,21 @@ function BookingManagement() {
   }, [bookingWorkflowFilters]);
 
   useEffect(() => {
+    let active = true;
     fetchMyBookings();
     apiJson('/api/booking-filter-options').then(data => {
       setBookingFilterOptions({ roomTypes: Array.isArray(data.roomTypes) ? data.roomTypes : [], equipment: Array.isArray(data.equipment) ? data.equipment : [] });
       setBookingFilterOptionsError(false);
     }).catch(() => setBookingFilterOptionsError(true));
-    fetchSharedLookupJsons([
+    const lookupSetters: Record<string, (items: any[]) => void> = {
+      '/api/rooms': setRooms, '/api/floors': setFloors, '/api/blocks': setBlocks,
+      '/api/buildings': setBuildings, '/api/schools': setSchools, '/api/departments': setDepartments,
+      '/api/academic_calendars': setAcademicCalendars, '/api/timing_profiles': setTimingProfiles,
+      '/api/equipment': setEquipment,
+    };
+    setBookingLookupErrors([]);
+    setBookingLookupsLoading(true);
+    loadIndependentLookups([
       '/api/rooms',
       '/api/floors',
       '/api/blocks',
@@ -19856,21 +19902,15 @@ function BookingManagement() {
       '/api/academic_calendars',
       '/api/timing_profiles',
       '/api/equipment',
-    ]).then(([roomData, floorData, blockData, buildingData, schoolData, departmentData, calendarData, timingProfileData, equipmentData]) => {
+    ], fetchSharedLookupJson, (path, items) => { if (active) lookupSetters[path](items); }).then(results => {
+      if (!active) return;
+      setBookingLookupErrors(results.filter(result => result.error).map(result => result.path.replace('/api/', '')));
+      setBookingLookupsLoading(false);
+      const [roomData, floorData, blockData, buildingData] = results.map(result => result.value);
       const safeRooms = Array.isArray(roomData) ? roomData : [];
       const safeFloors = Array.isArray(floorData) ? floorData : [];
       const safeBlocks = Array.isArray(blockData) ? blockData : [];
       const safeBuildings = Array.isArray(buildingData) ? buildingData : [];
-      const safeSchools = Array.isArray(schoolData) ? schoolData : [];
-      setRooms(safeRooms);
-      setFloors(safeFloors);
-      setBlocks(safeBlocks);
-      setBuildings(safeBuildings);
-      setSchools(safeSchools);
-      setDepartments(Array.isArray(departmentData) ? departmentData : []);
-      setAcademicCalendars(Array.isArray(calendarData) ? calendarData : []);
-      setTimingProfiles(Array.isArray(timingProfileData) ? timingProfileData : []);
-      setEquipment(Array.isArray(equipmentData) ? equipmentData : []);
 
       const params = new URLSearchParams(location.search);
       const requestedRoomId = params.get('roomId');
@@ -19906,7 +19946,8 @@ function BookingManagement() {
         setBookingSearch(requestedRoomLabel);
       }
     }).catch(console.error);
-  }, [location.search]);
+    return () => { active = false; };
+  }, [location.search, bookingLookupRetry]);
 
   const canDirectDecideBookings = isAdminRole(user?.role) || user?.role === 'Dean (P&M)';
   const canDeputyDecideBookings = user?.role === 'Deputy Dean (P&M)';
@@ -21189,6 +21230,8 @@ function BookingManagement() {
       )}
       {/* Search Section */}
       <div className="bg-white p-8 rounded-2xl border border-slate-200 shadow-sm">
+        {bookingLookupsLoading && <p role="status" className="mb-3 text-sm text-slate-600">Loading booking filter options…</p>}
+        {bookingLookupErrors.length > 0 && <p role="alert" className="mb-3 text-sm text-rose-700">Some options could not be loaded: {bookingLookupErrors.join(', ')}. <button type="button" className="font-bold underline" onClick={() => setBookingLookupRetry(value => value + 1)}>Retry options</button></p>}
         <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center gap-2">
           <Search className="text-emerald-500" />
           {canApproveBookings ? 'Find Vacant Rooms' : 'Request a Room'}
@@ -22569,6 +22612,8 @@ function LiveRoomAvailability() {
   const [timingProfiles, setTimingProfiles] = useState<any[]>([]);
   const [equipment, setEquipment] = useState<any[]>([]);
   const [loadingLookups, setLoadingLookups] = useState(true);
+  const [availabilityLookupErrors, setAvailabilityLookupErrors] = useState<string[]>([]);
+  const [availabilityLookupRetry, setAvailabilityLookupRetry] = useState(0);
   const [loadingResults, setLoadingResults] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{ type: 'success' | 'error', text: string } | null>(null);
@@ -22699,53 +22744,30 @@ function LiveRoomAvailability() {
     && !liveBookingSlotWindows.some(window => window.start_time === filters.startTime && window.end_time === filters.endTime);
 
   useEffect(() => {
+    let active = true;
     const loadLookups = async () => {
       const startedAt = performance.now();
-      try {
-        setLoadingLookups(true);
-        const [
-          campusData,
-          buildingData,
-          blockData,
-          floorData,
-          roomData,
-          schoolData,
-          departmentData,
-          calendarData,
-          timingProfileData,
-          equipmentData,
-        ] = await fetchSharedLookupJsons([
-          '/api/campuses',
-          '/api/buildings',
-          '/api/blocks',
-          '/api/floors',
-          '/api/rooms',
-          '/api/schools',
-          '/api/departments',
-          '/api/academic_calendars',
-          '/api/timing_profiles',
-          '/api/equipment',
-        ]);
-        setCampuses(Array.isArray(campusData) ? campusData : []);
-        setBuildings(Array.isArray(buildingData) ? buildingData : []);
-        setBlocks(Array.isArray(blockData) ? blockData : []);
-        setFloors(Array.isArray(floorData) ? floorData : []);
-        setRooms(Array.isArray(roomData) ? roomData : []);
-        setSchools(Array.isArray(schoolData) ? schoolData : []);
-        setDepartments(Array.isArray(departmentData) ? departmentData : []);
-        setAcademicCalendars(Array.isArray(calendarData) ? calendarData : []);
-        setTimingProfiles(Array.isArray(timingProfileData) ? timingProfileData : []);
-        setEquipment(Array.isArray(equipmentData) ? equipmentData : []);
-        void trackModuleLoadMetric('LiveRoomAvailability', 'lookup-load', performance.now() - startedAt, Array.isArray(roomData) ? roomData.length : 0);
-      } catch (err: any) {
-        setError(err.message || 'Failed to load availability lookups.');
-      } finally {
-        setLoadingLookups(false);
-      }
+      setLoadingLookups(true);
+      setAvailabilityLookupErrors([]);
+      const setters: Record<string, (items: any[]) => void> = {
+        '/api/campuses': setCampuses, '/api/buildings': setBuildings, '/api/blocks': setBlocks,
+        '/api/floors': setFloors, '/api/rooms': setRooms, '/api/schools': setSchools,
+        '/api/departments': setDepartments, '/api/academic_calendars': setAcademicCalendars,
+        '/api/timing_profiles': setTimingProfiles, '/api/equipment': setEquipment,
+      };
+      const results = await loadIndependentLookups(Object.keys(setters), fetchSharedLookupJson, (path, items) => {
+        if (active) setters[path](items);
+      });
+      if (!active) return;
+      setAvailabilityLookupErrors(results.filter(result => result.error).map(result => result.path.replace('/api/', '')));
+      setLoadingLookups(false);
+      const roomData = results.find(result => result.path === '/api/rooms')?.value;
+      void trackModuleLoadMetric('LiveRoomAvailability', 'lookup-load', performance.now() - startedAt, roomData?.length || 0);
     };
 
-    loadLookups();
-  }, []);
+    void loadLookups();
+    return () => { active = false; };
+  }, [availabilityLookupRetry]);
 
   useEffect(() => {
     if (!liveSlotDrivenBooking) {
@@ -23187,6 +23209,9 @@ function LiveRoomAvailability() {
             {canBookRooms && <> Use <Link to="/bookings" className="font-bold underline">Room Bookings</Link> to follow requests and approvals.</>}
           </div>
         )}
+
+        {loadingLookups && <p role="status" className="mb-3 text-sm text-slate-600">Loading filter options…</p>}
+        {availabilityLookupErrors.length > 0 && <p role="alert" className="mb-3 text-sm text-rose-700">Some filter options could not be loaded: {availabilityLookupErrors.join(', ')}. <button type="button" className="font-bold underline" onClick={() => setAvailabilityLookupRetry(value => value + 1)}>Retry options</button></p>}
 
         <div className="mb-6 rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           <span className="font-bold">Recorded availability.</span> Status uses recorded schedules, approved bookings, temporary allocations and maintenance. Physical occupancy is not verified; pending requests are not reservations.
