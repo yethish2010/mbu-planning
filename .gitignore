@@ -20,6 +20,14 @@ tools/ffmpeg/
 tools/ffmpeg-download/
 camera-streams/
 
+# Generated manual files and temporary browser data
+output/user-manual/MBU_SmartCampus_AI_Illustrated_User_Manual.pdf
+output/user-manual/_docx/
+output/user-manual/test.zip
+tmp/
+tmp_chrome_profile/
+tmp_edge_profile/
+
 # Database exports
 smart_campus_export.sql
 smart_campus_neon.sql
