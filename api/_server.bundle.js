@@ -1213,7 +1213,7 @@ var ROOM_CATALOG_SEED = {
   Healthcare: ["Medical Room"],
   "Lab Work": ["Lab", "Computer Lab", "Language Lab", "Research Lab", "Classroom Lab", "Multipurpose Lab", "Workshop", "Studio"],
   Meeting: ["Meeting Room", "Conference Room", "Board Room"],
-  Multipurpose: ["Multipurpose Room", "Multipurpose Classroom", "Multipurpose Lecture Hall", "Student Activity Room", "Auditorium", "Common Room", "Lounge"],
+  Multipurpose: ["Multipurpose Room", "Multipurpose Classroom", "Multipurpose Lecture Hall", "Student Activity Room", "Auditorium", "Mini Auditorium", "Common Room", "Lounge"],
   Office: ["Office", "Faculty Room", "Staff Room", "HOD Cabin", "Dean Office", "DFA Office"],
   Restricted: ["Server Room", "Records Room", "Electrical Room", "Library", "Reading Room"],
   Restroom: ["Restroom"],
@@ -1903,6 +1903,7 @@ var syncUserDepartmentAssignments = async (userId, payload) => {
 var ROOM_TYPE_MATCH_ORDER = [
   "Admin Office",
   "Auditorium",
+  "Mini Auditorium",
   "Board Room",
   "Cafeteria",
   "Classroom",
@@ -1965,6 +1966,7 @@ var normalizeRoomTypeValue = (value) => {
   if (["smart class", "smart classroom"].includes(normalized)) return "Smart Classroom";
   if (["lecture theatre", "lecture theater", "lecture hall"].includes(normalized)) return "Lecture Hall";
   if (["tutorial", "tutorial room"].includes(normalized)) return "Tutorial Room";
+  if (["mini auditorium", "mini auditoriums", "mini-auditorium", "mini-auditoriums"].includes(normalized)) return "Mini Auditorium";
   if (["auditorium", "auditoriums"].includes(normalized)) return "Auditorium";
   if (["exam hall", "examination hall"].includes(normalized)) return "Exam Hall";
   if (["placement assessment hall", "placement assessment", "placement hall", "assessment hall", "placement test hall", "placement exam hall"].includes(normalized)) return "Placement Assessment Hall";
@@ -2047,7 +2049,7 @@ var normalizeUsageCategoryValue = (value, roomType) => {
   if (["Multipurpose Room", "Multipurpose Classroom", "Multipurpose Lecture Hall", "Classroom Lab", "Multipurpose Lab"].includes(normalizedRoomType)) return "Multipurpose";
   if (normalizedRoomType === "Student Activity Room") return "Multipurpose";
   if (["Lab", "Computer Lab", "Research Lab", "Language Lab", "Workshop", "Studio"].includes(normalizedRoomType)) return "Lab Work";
-  if (["Classroom", "Smart Classroom", "Lecture Hall", "Tutorial Room", "Seminar Hall", "Auditorium", "Exam Hall", "Library", "Reading Room"].includes(normalizedRoomType)) return "Teaching";
+  if (["Classroom", "Smart Classroom", "Lecture Hall", "Tutorial Room", "Seminar Hall", "Auditorium", "Mini Auditorium", "Exam Hall", "Library", "Reading Room"].includes(normalizedRoomType)) return "Teaching";
   if (normalizedRoomType === "Placement Assessment Hall") return "Examination";
   if (["Conference Room", "Meeting Room", "Board Room"].includes(normalizedRoomType)) return "Meeting";
   if (["Office", "Faculty Room", "Staff Room", "HOD Cabin", "Dean Office", "DFA Office"].includes(normalizedRoomType)) return "Office";
@@ -2114,6 +2116,7 @@ var CAPACITY_ROOM_TYPE_VALUES = [
   "Seminar Hall",
   "Conference Room",
   "Auditorium",
+  "Mini Auditorium",
   "Exam Hall",
   "Placement Assessment Hall",
   "Multipurpose Room",
@@ -2142,6 +2145,7 @@ var BOOKABLE_ROOM_TYPE_VALUES = [
   "Seminar Hall",
   "Conference Room",
   "Auditorium",
+  "Mini Auditorium",
   "Exam Hall",
   "Placement Assessment Hall",
   "Multipurpose Room",
@@ -5599,6 +5603,7 @@ var LIVE_AVAILABILITY_ROOM_TYPE_GROUPS = {
   ],
   "Seminar Hall": ["Seminar Hall"],
   Auditorium: ["Auditorium"],
+  "Mini Auditorium": ["Mini Auditorium"],
   "Meeting Room": ["Meeting Room", "Conference Room", "Board Room"]
 };
 var matchesLiveAvailabilityRoomTypeFilter = (room, filterValue) => {
@@ -6088,7 +6093,7 @@ var getDigitalTwinCategoryLabel = (room, status) => {
     "Multipurpose Lab"
   ].includes(normalizedRoomType)) return "Labs";
   if (normalizedRoomType === "Seminar Hall") return "Seminar Halls";
-  if (normalizedRoomType === "Auditorium") return "Auditoriums";
+  if (["Auditorium", "Mini Auditorium"].includes(normalizedRoomType)) return "Auditoriums";
   if (["Meeting Room", "Conference Room", "Board Room"].includes(normalizedRoomType)) return "Meeting Rooms";
   return "Other";
 };

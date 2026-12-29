@@ -197,7 +197,7 @@ const getDigitalTwinCategorySummaryLabel = (roomTypeValue: unknown, status?: str
     'Multipurpose Lab',
   ].includes(normalizedRoomType)) return 'Labs';
   if (normalizedRoomType === 'Seminar Hall') return 'Seminar Halls';
-  if (normalizedRoomType === 'Auditorium') return 'Auditoriums';
+  if (['Auditorium', 'Mini Auditorium'].includes(normalizedRoomType)) return 'Auditoriums';
   if (['Meeting Room', 'Conference Room', 'Board Room'].includes(normalizedRoomType)) return 'Meeting Rooms';
   return 'Other';
 };
@@ -1381,6 +1381,7 @@ const getWeekDatesForReferenceDate = (referenceDate: string) => {
 const ROOM_TYPE_OPTIONS = [
   'Admin Office',
   'Auditorium',
+  'Mini Auditorium',
   'Board Room',
   'Cafeteria',
   'Classroom',
@@ -1438,6 +1439,7 @@ const ROOM_TYPE_OPTIONS = [
 ];
 const EVENT_ROOM_TYPE_OPTIONS = [
   'Auditorium',
+  'Mini Auditorium',
   'Board Room',
   'Classroom',
   'Classroom Lab',
@@ -1499,6 +1501,7 @@ const BOOKABLE_ROOM_TYPES = new Set([
   'Seminar Hall',
   'Conference Room',
   'Auditorium',
+  'Mini Auditorium',
   'Exam Hall',
   'Placement Assessment Hall',
   'Multipurpose Room',
@@ -1527,6 +1530,7 @@ const CAPACITY_ROOM_TYPES = new Set([
   'Seminar Hall',
   'Conference Room',
   'Auditorium',
+  'Mini Auditorium',
   'Exam Hall',
   'Placement Assessment Hall',
   'Multipurpose Room',
@@ -1590,6 +1594,7 @@ const normalizeRoomTypeValue = (value: unknown) => {
   if (['smart class', 'smart classroom'].includes(normalized)) return 'Smart Classroom';
   if (['lecture theatre', 'lecture theater', 'lecture hall'].includes(normalized)) return 'Lecture Hall';
   if (['tutorial', 'tutorial room'].includes(normalized)) return 'Tutorial Room';
+  if (['mini auditorium', 'mini auditoriums', 'mini-auditorium', 'mini-auditoriums'].includes(normalized)) return 'Mini Auditorium';
   if (['auditorium', 'auditoriums'].includes(normalized)) return 'Auditorium';
   if (['exam hall', 'examination hall'].includes(normalized)) return 'Exam Hall';
   if (['placement assessment hall', 'placement assessment', 'placement hall', 'assessment hall', 'placement test hall', 'placement exam hall'].includes(normalized)) return 'Placement Assessment Hall';
@@ -1677,7 +1682,7 @@ const normalizeUsageCategoryValue = (value: unknown, roomType?: unknown) => {
   if (['Multipurpose Room', 'Multipurpose Classroom', 'Multipurpose Lecture Hall', 'Classroom Lab', 'Multipurpose Lab'].includes(normalizedRoomType)) return 'Multipurpose';
   if (normalizedRoomType === 'Student Activity Room') return 'Multipurpose';
   if (['Lab', 'Computer Lab', 'Research Lab', 'Language Lab', 'Workshop', 'Studio'].includes(normalizedRoomType)) return 'Lab Work';
-  if (['Classroom', 'Smart Classroom', 'Lecture Hall', 'Tutorial Room', 'Seminar Hall', 'Auditorium', 'Exam Hall', 'Library', 'Reading Room'].includes(normalizedRoomType)) return 'Teaching';
+  if (['Classroom', 'Smart Classroom', 'Lecture Hall', 'Tutorial Room', 'Seminar Hall', 'Auditorium', 'Mini Auditorium', 'Exam Hall', 'Library', 'Reading Room'].includes(normalizedRoomType)) return 'Teaching';
   if (normalizedRoomType === 'Placement Assessment Hall') return 'Examination';
   if (['Conference Room', 'Meeting Room', 'Board Room'].includes(normalizedRoomType)) return 'Meeting';
   if (['Office', 'Faculty Room', 'Staff Room', 'HOD Cabin', 'Dean Office', 'DFA Office'].includes(normalizedRoomType)) return 'Office';
@@ -1896,7 +1901,7 @@ const getCategoryRoomReportGroup = (room: any) => {
     'Lounge',
   ].includes(roomType)) return 'Faculty & Admin';
   if (['Seminar Hall', 'Conference Room'].includes(roomType)) return 'Seminar Halls';
-  if (roomType === 'Auditorium') return 'Auditoriums';
+  if (['Auditorium', 'Mini Auditorium'].includes(roomType)) return 'Auditoriums';
   if (['Examination Section', 'Exam Hall'].includes(roomType)) return 'Examination Section Rooms';
   if (['Entrance', 'Main Entrance', 'Emergency Exit', 'Exit', 'Corridor', 'Staircase'].includes(roomType)) {
     return 'Access & Circulation';
@@ -21949,7 +21954,7 @@ function BookingManagement() {
                     <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Room Type Requested (Optional)</label>
                     <select value={searchCriteria.roomType} onChange={e => setSearchCriteria(prev => ({ ...prev, roomType: e.target.value }))} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg">
                       <option value="">Any suitable room</option>
-                      {Array.from(new Set([...roomTypes, 'Seminar Hall', 'Auditorium'])).sort().map(type => <option key={type} value={type}>{type}</option>)}
+                      {Array.from(new Set([...roomTypes, 'Seminar Hall', 'Auditorium', 'Mini Auditorium'])).sort().map(type => <option key={type} value={type}>{type}</option>)}
                     </select>
                   </div>
                   <div className="space-y-1">
@@ -23070,7 +23075,7 @@ function LiveRoomAvailability() {
     }
   };
 
-  const roomTypeOptions = ['Classroom', 'Lab', 'Seminar Hall', 'Auditorium', 'Meeting Room', 'Other'];
+  const roomTypeOptions = ['Classroom', 'Lab', 'Seminar Hall', 'Auditorium', 'Mini Auditorium', 'Meeting Room', 'Other'];
   const liveAvailabilitySummaryCards = [
     {
       label: 'Total Inventory',

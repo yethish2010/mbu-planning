@@ -169,6 +169,7 @@ test('availability and booking APIs share recorded room status rules', { timeout
     const optionData = await options.json();
     assert.ok(optionData.roomTypes.includes('Seminar Hall'));
     assert.ok(optionData.roomTypes.includes('Auditorium'));
+    assert.ok(optionData.roomTypes.includes('Mini Auditorium'));
     assert.ok(optionData.equipment.includes('Test Projector'));
     const requestResponse = await fetch(`${base}/api/bookings`, { method: 'POST', headers: hodHeaders, body: JSON.stringify({ request_id: 'HOD-ADDITIONAL', event_name: 'HOD seminar', department_id: 1, request_type: 'Additional Room', room_type: 'Seminar Hall', date, start_time: '11:00', end_time: '12:00', status: 'Pending', purpose_type: 'Non-Academic' }) });
     assert.equal(requestResponse.status, 200, await requestResponse.clone().text());
@@ -202,6 +203,27 @@ test('availability and booking APIs share recorded room status rules', { timeout
     assert.deepEqual(confirmDb.prepare('SELECT status FROM bookings WHERE id = ?').get(request.id), { status: 'Approved' });
     assert.equal(confirmDb.prepare('SELECT approved_date FROM temporary_room_allocations WHERE booking_id = ?').get(request.id).approved_date, date);
     confirmDb.close();
+    const cleanupDb = new Database(dbPath);
+    cleanupDb.exec('DROP TRIGGER test_notification_failure');
+    cleanupDb.close();
+    const miniPayload = { room_id: 'MINI-1', room_number: 'MINI-1', floor_id: 1, room_type: 'mini-auditorium', capacity: 80, is_bookable: 1, status: 'Available' };
+    const noCapacity = await fetch(`${base}/api/rooms`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...miniPayload, capacity: 0 }) });
+    assert.equal(noCapacity.status, 400);
+    const createMini = await fetch(`${base}/api/rooms`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(miniPayload) });
+    assert.equal(createMini.status, 200, await createMini.clone().text());
+    const mini = await createMini.json();
+    assert.equal(mini.room_type, 'Mini Auditorium');
+    assert.equal(mini.capacity, 80);
+    const miniAvailability = await fetch(`${base}/api/live-availability?date=${date}&startTime=13:00&endTime=14:00&roomType=Mini%20Auditorium`, { headers });
+    assert.equal(miniAvailability.status, 200);
+    const miniRooms = (await miniAvailability.json()).rooms;
+    assert.deepEqual(miniRooms.map(room => room.id), [mini.id]);
+    assert.equal(miniRooms[0].availableForBooking, true);
+    const standardAvailability = await fetch(`${base}/api/live-availability?date=${date}&startTime=13:00&endTime=14:00&roomType=Auditorium`, { headers });
+    assert.ok(!(await standardAvailability.json()).rooms.some(room => room.id === mini.id));
+    const miniRequest = await fetch(`${base}/api/bookings`, { method: 'POST', headers: hodHeaders, body: JSON.stringify({ request_id: 'HOD-MINI', event_name: 'Mini auditorium event', department_id: 1, request_type: 'Additional Room', room_type: 'Mini Auditorium', date, start_time: '13:00', end_time: '14:00', status: 'Pending', purpose_type: 'Non-Academic' }) });
+    assert.equal(miniRequest.status, 200, await miniRequest.clone().text());
+    assert.equal((await miniRequest.json()).room_type, 'Mini Auditorium');
   } finally {
     child.kill();
     await new Promise(resolve => child.exitCode != null ? resolve() : child.once('exit', resolve));
