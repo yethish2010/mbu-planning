@@ -4570,18 +4570,22 @@ const DEPENDENCY_TABLE_ROUTE_MAP: Record<string, string> = {
 function DependencyGuard({ children, dependencies }: { children: React.ReactNode, dependencies: { table: string, label: string }[] }) {
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  const [checkError, setCheckError] = useState(false);
+  const [retry, setRetry] = useState(0);
   const depsKey = JSON.stringify(dependencies);
 
   useEffect(() => {
     setLoading(true);
+    setCheckError(false);
     const checkDeps = async () => {
       try {
         const results = await Promise.all(
           dependencies.map(async dep => {
             const res = await fetch(`/api/${dep.table}`, { credentials: 'include' });
-            if (!res.ok) return { table: dep.table, count: 0 };
+            if (!res.ok) throw new Error(`Unable to check ${dep.label} (HTTP ${res.status}).`);
             const data = await res.json();
-            return { table: dep.table, count: Array.isArray(data) ? data.length : 0 };
+            if (!Array.isArray(data)) throw new Error(`Unexpected response when checking ${dep.label}.`);
+            return { table: dep.table, count: data.length };
           })
         );
         const newCounts: Record<string, number> = {};
@@ -4589,14 +4593,17 @@ function DependencyGuard({ children, dependencies }: { children: React.ReactNode
         setCounts(newCounts);
       } catch (err) {
         console.error(err);
+        setCheckError(true);
       } finally {
         setLoading(false);
       }
     };
     checkDeps();
-  }, [depsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [depsKey, retry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) return <div className="p-8 text-center text-slate-400">Verifying dependencies...</div>;
+
+  if (checkError) return <div className="p-8 text-center text-slate-600">Unable to check module dependencies. Please check your connection and try again. <button type="button" className="font-bold underline" onClick={() => setRetry(value => value + 1)}>Retry</button></div>;
 
   const missing = dependencies.filter(dep => !counts[dep.table]);
 
@@ -5625,9 +5632,7 @@ export default function App() {
           <Route path="/bookings" element={
             <ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Faculty', 'HOD', 'Dean', 'Event Coordinator', 'Dean (P&M)', 'Deputy Dean (P&M)']}>
               <Layout title="Room Bookings">
-                <DependencyGuard dependencies={[{ table: 'rooms', label: 'Rooms' }]}>
-                  <BookingManagement />
-                </DependencyGuard>
+                <BookingManagement />
               </Layout>
             </ProtectedRoute>
           } />
@@ -6410,7 +6415,7 @@ function DashboardHome() {
   const deanWorkflowCounts = useMemo(() => ({
     waitingHodRecommendation: deanBookings.filter((booking: any) => booking?.status === 'Pending').length,
     waitingAllocation: deanBookings.filter((booking: any) => booking?.request_type === 'Additional Room' && ['Pending', 'HOD Recommended'].includes(booking?.status) && !booking?.room_id).length,
-    readyForDecision: deanBookings.filter((booking: any) => ['HOD Recommended'].includes(booking?.status) || (booking?.request_type === 'Additional Room' && ['Pending', 'HOD Recommended'].includes(booking?.status) && !!booking?.room_id)).length,
+    readyForDecision: deanBookings.filter((booking: any) => ['Pending', 'HOD Recommended'].includes(booking?.status) && !!booking?.room_id).length,
     additionalRoomRequests: deanBookings.filter((booking: any) => booking?.request_type === 'Additional Room').length,
   }), [deanBookings]);
   const hodBatchAllocations = useMemo(
@@ -7238,9 +7243,9 @@ function DashboardHome() {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
           {[
             {
-              label: 'Waiting HOD Recommendation',
+              label: 'Pending Requests',
               value: deanWorkflowCounts.waitingHodRecommendation,
-              hint: 'Requests still pending with department review',
+              hint: 'Pending requests; HOD recommendation is optional',
               path: '/bookings?status=Pending',
             },
             {
@@ -11317,12 +11322,20 @@ function CampusManagement() {
 function BuildingManagement() {
   const [campuses, setCampuses] = useState<any[]>([]);
   const [blocks, setBlocks] = useState<any[]>([]);
+  const [inventoryBlocksLoaded, setInventoryBlocksLoaded] = useState(false);
+  const [inventoryFloors, setInventoryFloors] = useState<any[] | null>(null);
+  const [inventoryRooms, setInventoryRooms] = useState<any[] | null>(null);
   useEffect(() => {
-    invalidateSharedLookupCache(['/api/campuses', '/api/blocks']);
+    invalidateSharedLookupCache(['/api/campuses', '/api/blocks', '/api/floors', '/api/rooms']);
     fetchSharedLookupJsons(['/api/campuses', '/api/blocks']).then(([campusData, blockData]) => {
       setCampuses(Array.isArray(campusData) ? campusData : []);
       setBlocks(Array.isArray(blockData) ? blockData : []);
+      setInventoryBlocksLoaded(Array.isArray(blockData));
     });
+    void fetchSharedLookupJsons(['/api/floors', '/api/rooms']).then(([floorData, roomData]) => {
+      setInventoryFloors(Array.isArray(floorData) ? floorData : null);
+      setInventoryRooms(Array.isArray(roomData) ? roomData : null);
+    }).catch(() => { setInventoryFloors(null); setInventoryRooms(null); });
   }, []);
 
   const getVisibleBlocksForBuilding = (building: any) =>
@@ -11335,6 +11348,13 @@ function BuildingManagement() {
     { key: 'building_id', label: 'Building ID' },
     { key: 'name', label: 'Building Name' },
     { key: 'campus_id', label: 'Campus', type: 'select', options: campuses.map(c => ({ value: c.id, label: c.name })) },
+    { key: 'booking_policy', label: 'Building Booking Policy', type: 'select', options: [{ value: 'standard', label: 'Standard room booking rules' }, { value: 'inventory_only', label: 'Inventory / shared use — no bookings' }], render: (item: any) => item.booking_policy === 'inventory_only' ? 'Inventory / shared use — not bookable' : 'Standard room booking rules' },
+    { key: 'inventory_floor_count', label: 'Floor Records', tableOnly: true, render: (item: any) => inventoryBlocksLoaded && inventoryFloors ? inventoryFloors.filter(floor => blocks.some(block => idsMatch(block.building_id, item.id) && idsMatch(block.id, floor.block_id))).length : 'Unavailable' },
+    { key: 'inventory_room_count', label: 'Room / Space Records', tableOnly: true, render: (item: any) => {
+      if (!inventoryBlocksLoaded || !inventoryFloors || !inventoryRooms) return 'Unavailable';
+      const floorIds = new Set(inventoryFloors.filter(floor => blocks.some(block => idsMatch(block.building_id, item.id) && idsMatch(block.id, floor.block_id))).map(floor => String(floor.id)));
+      return inventoryRooms.filter(room => floorIds.has(String(room.floor_id))).length;
+    } },
     {
       key: 'structure_type',
       label: 'Structure Type',
@@ -11390,6 +11410,7 @@ function BuildingManagement() {
 
     return {
       ...item,
+      booking_policy: item.booking_policy || 'standard',
       structure_type: structureType,
       planned_block_count: structureType === 'blocks'
         ? Number(item.planned_block_count) || visibleBlockCount || 1
@@ -11431,6 +11452,8 @@ function BuildingManagement() {
   };
 
   return (
+    <div className="space-y-4">
+    <p className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-950">For a shared library that is maintained as infrastructure and never booked, choose “Inventory / shared use — no bookings”. This blocks booking all rooms in that building, regardless of room type. Existing bookings and schedules are not cancelled automatically; review them before enabling it. Floor and room counts are counts of recorded items, including parent and child room records, not a count of people or physical occupancy.</p>
     <GenericCRUD
       type="Building"
       fields={fields}
@@ -11438,7 +11461,9 @@ function BuildingManagement() {
       onImport={handleImport}
       prepareSubmitData={prepareSubmitData}
       prepareFormData={prepareFormData}
+      initialFormData={{ booking_policy: 'standard' }}
     />
+    </div>
   );
 }
 
@@ -18454,7 +18479,7 @@ function SpaceAssignmentManagement() {
   };
 
   const getActiveDesignationNames = (officialId: any) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getCampusClock().date;
     return Array.from(new Set(
       officialResponsibilities
         .filter(assignment =>
@@ -18568,6 +18593,7 @@ function SpaceAssignmentManagement() {
     { key: 'location', label: 'Assigned Space', tableOnly: true, render: getLocationLabel },
     { key: 'assignment_role', label: 'Assignment Role', type: 'select', options: ['Primary Office', 'Additional Office', 'Department Space', 'Operational Owner'], required: false },
     { key: 'use_mode', label: 'Use Mode', type: 'select', options: ['Administrative', 'Exclusive', 'Shared'], initialValue: 'Administrative' },
+    { key: 'exclusive_to_chancellor', label: 'Chancellor-only Building (not bookable)', type: 'select', options: [{ value: '0', label: 'No' }, { value: '1', label: 'Yes — exclusively for Chancellor' }], initialValue: '0', required: false, show: (formData: any) => formData.assignee_type === 'Official' && formData.scope_type === 'Building' && (String(formData.exclusive_to_chancellor) === '1' || getActiveDesignationNames(formData.official_id).some(name => String(name).trim().toLowerCase() === 'chancellor')), render: (item: any) => Number(item.exclusive_to_chancellor) === 1 ? 'Yes' : 'No' },
     { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Ended'], initialValue: 'Active' },
     { key: 'start_date', label: 'Start Date', type: 'date', required: false, render: (item: any) => formatDisplayDate(item.start_date) || '-' },
     { key: 'end_date', label: 'End Date', type: 'date', required: false, render: (item: any) => formatDisplayDate(item.end_date) || '-' },
@@ -18583,6 +18609,7 @@ function SpaceAssignmentManagement() {
       department_id: data.assignee_type === 'Department' ? data.department_id || null : null,
       assignment_role: data.assignment_role || (data.assignee_type === 'Official' ? 'Primary Office' : 'Department Space'),
       use_mode: data.use_mode || 'Administrative',
+      exclusive_to_chancellor: data.assignee_type === 'Official' && data.scope_type === 'Building' && String(data.exclusive_to_chancellor) === '1' ? 1 : 0,
       status: data.status || 'Active',
       start_date: data.start_date || null,
       end_date: data.end_date || null,
@@ -18648,7 +18675,8 @@ function SpaceAssignmentManagement() {
   return (
     <div className="space-y-5">
       <div className="rounded-2xl border border-indigo-100 bg-indigo-50 px-5 py-4 text-sm text-indigo-950">
-        Assign an official to an office/cabin or a department to a building, block, floor, or room. These assignments record ownership and responsibility only; they do not change room type, booking eligibility, or current occupancy.
+        Assign an official to an office/cabin or a department to a building, block, floor, or room. Assignments normally record responsibility only; they do not change room type or establish physical occupancy.
+        <p className="mt-2"><strong>Chancellor building exception:</strong> select “Yes” for Chancellor-only Building on the specific Building assignment to make its rooms non-bookable during the overlapping active assignment and Chancellor designation dates. Existing bookings and schedules are not cancelled automatically; review them before enabling this option.</p>
       </div>
       <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
         <div>
@@ -18675,7 +18703,7 @@ function SpaceAssignmentManagement() {
         type="Space Assignment"
         fields={fields}
         apiPath="/api/space_assignments"
-        prepareFormData={(item: any) => ({ ...item, official_id: item.official_id?.toString() || '', official_designation_summary: getOfficialDesignationSummary(item.official_id) })}
+        prepareFormData={(item: any) => ({ ...item, official_id: item.official_id?.toString() || '', exclusive_to_chancellor: String(item.exclusive_to_chancellor || 0), official_designation_summary: getOfficialDesignationSummary(item.official_id) })}
         prepareSubmitData={prepareSubmitData}
         onDataChanged={async () => { setSelectedAssignmentRoom(null); setRoomCreateKey(''); try { await refreshLookups(); } catch { setAssignmentLoadError('Could not refresh room assignments. Try again.'); } }}
         onImport={handleImport}
@@ -19692,8 +19720,11 @@ function BookingManagement() {
   const [academicCalendars, setAcademicCalendars] = useState<any[]>([]);
   const [timingProfiles, setTimingProfiles] = useState<any[]>([]);
   const [equipment, setEquipment] = useState<any[]>([]);
+  const [bookingFilterOptions, setBookingFilterOptions] = useState<{ roomTypes: string[]; equipment: string[] }>({ roomTypes: [], equipment: [] });
+  const [bookingFilterOptionsError, setBookingFilterOptionsError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
+  const [showRoomSearch, setShowRoomSearch] = useState(false);
   const [bookingMessage, setBookingMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [bookingModal, setBookingModal] = useState<{ rooms: any[]; combined?: boolean } | null>(null);
   const [bookingForm, setBookingForm] = useState({
@@ -19716,6 +19747,9 @@ function BookingManagement() {
   const [bookingRoomCandidates, setBookingRoomCandidates] = useState<Record<string, any[]>>({});
   const [bookingRoomCandidateLoading, setBookingRoomCandidateLoading] = useState<Record<string, boolean>>({});
   const [bookingStatusModal, setBookingStatusModal] = useState<{ booking: any; status: string; remark: string } | null>(null);
+  const [bookingStatusProgress, setBookingStatusProgress] = useState<{ completed: number; total: number } | null>(null);
+  const [bookingStatusError, setBookingStatusError] = useState('');
+  const bookingStatusInFlight = useRef(false);
   const [bookingAllocationModal, setBookingAllocationModal] = useState<{ booking: any; room: any; note: string } | null>(null);
   const [bookingAlternativeModal, setBookingAlternativeModal] = useState<{
     booking: any;
@@ -19805,6 +19839,10 @@ function BookingManagement() {
 
   useEffect(() => {
     fetchMyBookings();
+    apiJson('/api/booking-filter-options').then(data => {
+      setBookingFilterOptions({ roomTypes: Array.isArray(data.roomTypes) ? data.roomTypes : [], equipment: Array.isArray(data.equipment) ? data.equipment : [] });
+      setBookingFilterOptionsError(false);
+    }).catch(() => setBookingFilterOptionsError(true));
     fetchSharedLookupJsons([
       '/api/rooms',
       '/api/floors',
@@ -19871,6 +19909,7 @@ function BookingManagement() {
   const canDeputyDecideBookings = user?.role === 'Deputy Dean (P&M)';
   const canRecommendBookings = user?.role === 'HOD';
   const canApproveBookings = canDirectDecideBookings || canDeputyDecideBookings;
+  const showSearchFilters = canApproveBookings || showRoomSearch;
   const canChooseAnyRequestDepartment = canApproveBookings || isAdminRole(user?.role) || isSchoolDean;
   const userDepartmentId = selectedHodDepartmentId
     || departments.find(dept => normalizeLookupValue(dept.name) === normalizeLookupValue(user?.department))?.id?.toString()
@@ -20075,10 +20114,11 @@ function BookingManagement() {
 
   useEffect(() => {
     if (initialBookingSearchRef.current) return;
+    if (!showSearchFilters) return;
     if (rooms.length === 0 || floors.length === 0 || blocks.length === 0 || buildings.length === 0) return;
     initialBookingSearchRef.current = true;
     void handleSearch({ preventDefault: () => {} } as React.FormEvent);
-  }, [blocks.length, buildings.length, floors.length, rooms.length]);
+  }, [blocks.length, buildings.length, floors.length, rooms.length, showSearchFilters]);
 
   const getBookingDates = () => {
     const count = Math.max(1, parseInt(searchCriteria.duration, 10) || 1);
@@ -20146,7 +20186,7 @@ function BookingManagement() {
         grouped_count: items.length,
         grouped_room_count: roomNumbers.length,
         room_number: roomNumbers.join(', '),
-        status: statuses.length === 1 ? statuses[0] : primary.status,
+        status: statuses.length === 1 ? statuses[0] : 'Mixed',
       };
     });
   }, [myBookings]);
@@ -20216,7 +20256,7 @@ function BookingManagement() {
         detail: booking.recommended_by
           ? `Recommended by ${booking.recommended_by}.`
           : booking.status === 'Pending'
-            ? 'Waiting for HOD recommendation when required.'
+            ? 'HOD recommendation is optional; planning can review directly.'
             : 'No HOD recommendation recorded.',
         complete: booking.status === 'HOD Recommended' || booking.status === 'Approved' || !!booking.recommended_by,
       },
@@ -20362,8 +20402,8 @@ function BookingManagement() {
     if (searchCriteria.blockId) return floor.block_id == searchCriteria.blockId;
     return selectedBuildingBlocks.some(block => idsMatch(block.id, floor.block_id));
   });
-  const roomTypes = Array.from(new Set(rooms.filter(isRoomReservable).map(room => room.room_type).filter(Boolean))).sort();
-  const equipmentNames = Array.from(new Set(equipment.map(item => item.name).filter(Boolean))).sort();
+  const roomTypes = Array.from(new Set([...bookingFilterOptions.roomTypes, ...rooms.filter(isRoomReservable).map(room => room.room_type).filter(Boolean)])).sort();
+  const equipmentNames = Array.from(new Set([...bookingFilterOptions.equipment, ...equipment.map(item => item.name).filter(Boolean)])).sort();
   const getRoomDetails = (room: any) => {
     const fullRoom = room ? (rooms.find(r => idsMatch(r.id, room.id)) || room) : null;
     const floor = floors.find(f => idsMatch(f.id, fullRoom?.floor_id));
@@ -20433,8 +20473,7 @@ function BookingManagement() {
     if (bookingWorkflowFilters.assignment === 'unassigned' && booking.room_id) return false;
     if (bookingWorkflowFilters.assignment === 'assigned' && !booking.room_id) return false;
     if (bookingWorkflowFilters.decision === 'ready') {
-      const isReadyForDecision = displayStatus === 'HOD Recommended'
-        || (booking.request_type === 'Additional Room' && ['Pending', 'HOD Recommended'].includes(displayStatus) && !!booking.room_id);
+      const isReadyForDecision = ['Pending', 'HOD Recommended'].includes(displayStatus) && !!booking.room_id;
       if (!isReadyForDecision) return false;
     }
     const query = bookingSearch.toLowerCase();
@@ -20598,8 +20637,8 @@ function BookingManagement() {
       setBookingMessage({ type: 'error', text: 'Please select a department so the request can go to the respective HOD.' });
       return;
     }
-    if (bookingForm.requestType === 'Additional Room' && !(parseInt(bookingForm.requiredCapacity, 10) > 0 || parseInt(searchCriteria.members, 10) > 0)) {
-      setBookingMessage({ type: 'error', text: 'Required capacity is needed for an additional room request.' });
+    if (bookingForm.requiredCapacity.trim() && (!/^\d+$/.test(bookingForm.requiredCapacity.trim()) || !Number.isSafeInteger(Number(bookingForm.requiredCapacity)) || Number(bookingForm.requiredCapacity) < 1)) {
+      setBookingMessage({ type: 'error', text: 'Capacity must be a positive whole number when provided.' });
       return;
     }
     const status = bookingForm.requestType === 'Additional Room'
@@ -20695,34 +20734,46 @@ function BookingManagement() {
 
   const updateBookingStatus = async (booking: any, status: string) => {
     const existingRemark = typeof booking?.status_remark === 'string' ? booking.status_remark : '';
+    setBookingStatusError('');
     setBookingStatusModal({ booking, status, remark: existingRemark });
   };
 
   const submitBookingStatusUpdate = async () => {
-    if (!bookingStatusModal) return;
+    if (!bookingStatusModal || bookingStatusInFlight.current || bookingStatusError) return;
     const { booking, status, remark } = bookingStatusModal;
     const bookingItems = getBookingItems(booking);
-    const errors: string[] = [];
     const statusRemark = remark.trim();
-
-    for (const item of bookingItems) {
-      const res = await fetch(`/api/bookings/${item.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, status_remark: statusRemark || null }),
-        credentials: 'include'
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        errors.push(err.error || `Failed to update booking for ${getBookingRoomNumber(item)} on ${item.date}.`);
+    let completed = 0;
+    const completedDates: string[] = [];
+    let currentDate = '';
+    bookingStatusInFlight.current = true;
+    setBookingStatusProgress({ completed, total: bookingItems.length });
+    try {
+      for (const item of bookingItems) {
+        currentDate = item.date || 'unknown date';
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 45000);
+        try {
+          const res = await fetch(`/api/bookings/${item.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status, status_remark: statusRemark || null }),
+            credentials: 'include',
+            signal: controller.signal,
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error || `The server returned HTTP ${res.status}.`);
+          }
+          completed += 1;
+          completedDates.push(currentDate);
+          setBookingStatusProgress({ completed, total: bookingItems.length });
+        } finally {
+          window.clearTimeout(timeout);
+        }
       }
-    }
-    if (errors.length) {
-      setBookingMessage({ type: 'error', text: errors.join(' ') });
-      return;
-    }
-    setBookingStatusModal(null);
-    setBookingMessage({
+      setBookingStatusModal(null);
+      setBookingMessage({
       type: 'success',
       text: status === 'Rejected'
         ? (isBookingRequester(booking) ? 'Request cancelled.' : 'Request rejected.')
@@ -20735,8 +20786,19 @@ function BookingManagement() {
               : status === 'Clarification Required'
                 ? 'Request returned for clarification.'
           : `Booking marked as ${status}.`
-    });
-    await fetchMyBookings();
+      });
+      await fetchMyBookings().catch(error => {
+        console.error(error);
+        setBookingMessage({ type: 'error', text: 'The updates succeeded, but the booking list could not be refreshed. Reload the page to see the current status.' });
+      });
+    } catch (error: any) {
+      const reason = error?.name === 'AbortError' ? 'The server did not respond in time.' : (error?.message || 'The update could not be completed.');
+      setBookingStatusError(`${reason} ${completed} of ${bookingItems.length} update(s) received a success response${completedDates.length ? ` (${completedDates.join(', ')})` : ''}. The result for ${currentDate || 'the current item'} may be uncertain; later items were not attempted. Close this dialog and review each date before trying again.`);
+      try { await fetchMyBookings(); } catch (refreshError) { console.error(refreshError); }
+    } finally {
+      bookingStatusInFlight.current = false;
+      setBookingStatusProgress(null);
+    }
   };
 
   const assignRoomToBooking = async (booking: any) => {
@@ -21107,10 +21169,10 @@ function BookingManagement() {
       <div className="bg-white p-8 rounded-2xl border border-slate-200 shadow-sm">
         <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center gap-2">
           <Search className="text-emerald-500" />
-          Find Vacant Rooms
+          {canApproveBookings ? 'Find Vacant Rooms' : 'Request a Room'}
         </h3>
         <div className="mb-6 rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          <span className="font-bold">Booking and approval workspace.</span> Search rooms, submit requests, and follow their allocation and approval.
+          <span className="font-bold">{canApproveBookings ? 'Booking and approval workspace.' : 'Room request.'}</span> {canApproveBookings ? 'Search rooms, submit requests, and follow their allocation and approval.' : 'Choose the requested time, then submit your room requirements for planning review.'}
           <span className="ml-1">
             Need a full room-status overview first? Visit <Link to="/live-availability" className="font-bold underline">Live Availability</Link>.
           </span>
@@ -21217,7 +21279,7 @@ function BookingManagement() {
               </select>
             </div>
           )}
-          <div className="space-y-1">
+          {showSearchFilters && <div className="space-y-1">
             <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Members (Optional)</label>
             <input
               type="number"
@@ -21226,11 +21288,13 @@ function BookingManagement() {
               placeholder="Any capacity"
               className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
             />
-          </div>
+          </div>}
           <div className="space-y-1">
             <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">{searchCriteria.durationUnit === 'hours' ? 'End Time' : 'Daily End Time'}</label>
             <div className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg font-bold text-slate-700">{manualBookingEndTime}</div>
           </div>
+          {showSearchFilters && <div className="md:col-span-4 grid grid-cols-1 md:grid-cols-4 gap-4">
+          {bookingFilterOptionsError && <p role="alert" className="md:col-span-4 text-sm text-amber-700">Could not load all room type and equipment options. Refresh the page to retry.</p>}
           <div className="space-y-1">
             <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Building</label>
             <select
@@ -21326,6 +21390,7 @@ function BookingManagement() {
               <option value="">Any Equipment</option>
               {equipmentNames.map(name => <option key={name} value={name}>{name}</option>)}
             </select>
+            {!bookingFilterOptionsError && equipmentNames.length === 0 && <p className="text-xs text-slate-500">No equipment names are recorded yet.</p>}
           </div>
           <div className="space-y-1">
             <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Sort</label>
@@ -21340,6 +21405,7 @@ function BookingManagement() {
               <option value="building">Building</option>
             </select>
           </div>
+          </div>}
           {bookingMessage && (
             <div className={cn(
               "md:col-span-4 p-3 rounded-xl border text-sm font-bold",
@@ -21374,14 +21440,14 @@ function BookingManagement() {
           )}
           <div className="md:col-span-4 mt-2">
             <div className="flex flex-col sm:flex-row gap-3">
-              <button
+              {showSearchFilters && <button
                 type="submit"
                 disabled={loading}
                 className="flex-1 py-3 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 <Search size={18} />
                 {loading ? 'Searching...' : 'Check Vacant Rooms'}
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={openAdditionalRoomRequestModal}
@@ -21389,7 +21455,8 @@ function BookingManagement() {
               >
                 Request Additional Room
               </button>
-              <button
+              {!canApproveBookings && <button type="button" onClick={() => { if (showRoomSearch) setIsSearching(false); setShowRoomSearch(value => !value); }} className="sm:w-auto px-5 py-3 bg-white text-slate-700 font-bold rounded-xl border border-slate-200 hover:bg-slate-50">{showRoomSearch ? 'Hide room search filters' : 'Search for a specific room'}</button>}
+              {showSearchFilters && <button
                 type="button"
                 onClick={() => setSearchCriteria(prev => ({
                   ...prev,
@@ -21407,7 +21474,7 @@ function BookingManagement() {
                 className="sm:w-auto px-5 py-3 bg-white text-slate-700 font-bold rounded-xl border border-slate-200 hover:bg-slate-50 transition-all"
               >
                 Clear Optional Filters
-              </button>
+              </button>}
             </div>
           </div>
         </form>
@@ -21614,7 +21681,10 @@ function BookingManagement() {
                     <p className="text-sm text-slate-700">{getBookingDateLabel(booking)}</p>
                     <p className="text-xs text-slate-500">{getBookingTimeLabel(booking)}</p>
                     {booking.grouped_count > 1 && (
-                      <p className="text-xs text-slate-400">{booking.grouped_count} booking entries in this request</p>
+                      <div className="text-xs text-slate-500">
+                        <p>{booking.grouped_count} booking entries in this request</p>
+                        {getBookingItems(booking).map((item: any) => <p key={item.id}>{getBookingDisplayDateValue(item.date)}: {getDisplayStatus(item)}{booking.status === 'Mixed' && canApproveBookings && item.room_id && ['Pending', 'HOD Recommended'].includes(getDisplayStatus(item)) && <> <button type="button" onClick={() => updateBookingStatus(item, 'Approved')} className="font-bold text-emerald-700 underline">Approve this date</button></>}</p>)}
+                      </div>
                     )}
                   </td>
                   <td className="py-4 px-4">
@@ -21691,7 +21761,7 @@ function BookingManagement() {
                           <button onClick={() => updateBookingStatus(booking, 'Rejected')} className="px-2 py-1 bg-rose-50 text-rose-700 rounded text-xs font-bold">Reject</button>
                         </>
                       )}
-                      {canDeputyDecideBookings && displayStatus === 'HOD Recommended' && (
+                      {canDeputyDecideBookings && ['Pending', 'HOD Recommended'].includes(displayStatus) && (
                         <>
                           {(booking.request_type !== 'Additional Room' || booking.room_id) && (
                             <button onClick={() => updateBookingStatus(booking, 'Approved')} className="px-2 py-1 bg-emerald-50 text-emerald-700 rounded text-xs font-bold">Approve</button>
@@ -21731,7 +21801,7 @@ function BookingManagement() {
 
       {bookingModal && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+          <div className="bg-white w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl shadow-2xl border border-slate-200">
             <div className="p-6 border-b border-slate-100 flex justify-between items-center">
               <div>
                 <h3 className="text-lg font-bold text-slate-800">{bookingForm.requestType === 'Additional Room' ? 'Request Additional Room' : 'Book Room'}</h3>
@@ -21757,10 +21827,10 @@ function BookingManagement() {
                 <input value={bookingForm.eventName} onChange={e => setBookingForm({ ...bookingForm, eventName: e.target.value })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500" />
               </div>
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Purpose</label>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Purpose (Optional)</label>
                 <input value={bookingForm.purpose} onChange={e => setBookingForm({ ...bookingForm, purpose: e.target.value })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500" />
               </div>
-              <div className="space-y-1">
+              {(bookingModal.rooms.length > 0 || bookingForm.requestType !== 'Additional Room') && <div className="space-y-1">
                 <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Request Type</label>
                 <select
                   value={bookingForm.requestType}
@@ -21769,7 +21839,7 @@ function BookingManagement() {
                 >
                   {bookingRequestTypeOptions.map(option => <option key={option} value={option}>{option}</option>)}
                 </select>
-              </div>
+              </div>}
               <div className="space-y-1">
                 <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Booking Purpose Type</label>
                 <select value={bookingForm.purposeType} onChange={e => setBookingForm({ ...bookingForm, purposeType: e.target.value as typeof BOOKING_PURPOSE_TYPE_OPTIONS[number] })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500">
@@ -21795,7 +21865,14 @@ function BookingManagement() {
               {bookingForm.requestType === 'Additional Room' && (
                 <>
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Required Capacity</label>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Room Type Requested (Optional)</label>
+                    <select value={searchCriteria.roomType} onChange={e => setSearchCriteria(prev => ({ ...prev, roomType: e.target.value }))} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg">
+                      <option value="">Any suitable room</option>
+                      {Array.from(new Set([...roomTypes, 'Seminar Hall', 'Auditorium'])).sort().map(type => <option key={type} value={type}>{type}</option>)}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Capacity (Optional)</label>
                     <input
                       type="number"
                       min="1"
@@ -21805,7 +21882,7 @@ function BookingManagement() {
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Preferred Building</label>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Preferred Building (Optional)</label>
                     <input
                       value={bookingForm.preferredBuilding}
                       onChange={e => setBookingForm(prev => ({ ...prev, preferredBuilding: e.target.value }))}
@@ -21840,7 +21917,7 @@ function BookingManagement() {
                 </div>
               )}
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Equipment Required</label>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Equipment Required (Optional)</label>
                 <input value={bookingForm.equipmentRequired} onChange={e => setBookingForm({ ...bookingForm, equipmentRequired: e.target.value })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500" />
               </div>
               {slotDrivenBooking && (
@@ -21858,7 +21935,7 @@ function BookingManagement() {
                 </div>
               )}
               <div className="md:col-span-2 space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Notes</label>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Notes (Optional)</label>
                 <input value={bookingForm.notes} onChange={e => setBookingForm({ ...bookingForm, notes: e.target.value })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500" />
               </div>
               <div className="md:col-span-2 flex flex-col md:flex-row gap-3 md:items-center p-3 bg-slate-50 border border-slate-100 rounded-xl">
@@ -21907,9 +21984,11 @@ function BookingManagement() {
                   {bookingStatusModal.booking.event_name || 'Room request'} • {getBookingDateLabel(bookingStatusModal.booking)} • {getBookingTimeLabel(bookingStatusModal.booking)}
                 </p>
               </div>
-              <button onClick={() => setBookingStatusModal(null)} className="text-slate-400 hover:text-slate-600"><X size={20} /></button>
+              <button disabled={!!bookingStatusProgress} onClick={() => setBookingStatusModal(null)} className="text-slate-400 hover:text-slate-600 disabled:opacity-50"><X size={20} /></button>
             </div>
             <div className="p-6 space-y-5">
+              {bookingStatusProgress && <p role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-800">Processing {bookingStatusProgress.completed} of {bookingStatusProgress.total} date/room updates. Please wait.</p>}
+              {bookingStatusError && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{bookingStatusError}</p>}
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
                 <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Workflow Context</p>
                 <p className="text-sm text-slate-700"><span className="font-bold">Current status:</span> {getDisplayStatus(bookingStatusModal.booking)}</p>
@@ -21930,9 +22009,9 @@ function BookingManagement() {
               </div>
             </div>
             <div className="p-6 border-t border-slate-100 flex gap-3">
-              <button onClick={() => setBookingStatusModal(null)} className="flex-1 py-3 bg-white border border-slate-200 text-slate-600 font-bold rounded-xl">Cancel</button>
-              <button onClick={submitBookingStatusUpdate} className="flex-1 py-3 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800">
-                {getBookingStatusActionMeta(bookingStatusModal.booking, bookingStatusModal.status).actionLabel}
+              <button disabled={!!bookingStatusProgress} onClick={() => setBookingStatusModal(null)} className="flex-1 py-3 bg-white border border-slate-200 text-slate-600 font-bold rounded-xl disabled:opacity-50">{bookingStatusError ? 'Close and review' : 'Cancel'}</button>
+              <button disabled={!!bookingStatusProgress || !!bookingStatusError} onClick={submitBookingStatusUpdate} className="flex-1 py-3 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800 disabled:opacity-50">
+                {bookingStatusProgress ? 'Processing…' : getBookingStatusActionMeta(bookingStatusModal.booking, bookingStatusModal.status).actionLabel}
               </button>
             </div>
           </div>
@@ -22474,6 +22553,8 @@ function LiveRoomAvailability() {
   const availabilityRequestId = useRef(0);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [expandedRoomId, setExpandedRoomId] = useState<string | number | null>(null);
+  const [dailySlotViews, setDailySlotViews] = useState<Record<string, 'available' | 'busy' | undefined>>({});
+  const [selectedBusySlot, setSelectedBusySlot] = useState('');
   const [bookingRoom, setBookingRoom] = useState<any | null>(null);
   const [submittingLiveBooking, setSubmittingLiveBooking] = useState(false);
   const [selectedLiveBookingSlotWindowKey, setSelectedLiveBookingSlotWindowKey] = useState('');
@@ -22507,6 +22588,8 @@ function LiveRoomAvailability() {
       roomType: '',
       minCapacity: '',
       equipment: '',
+      slotRangeStart: '08:00',
+      slotRangeEnd: '17:00',
     };
   });
   const [results, setResults] = useState<any>({
@@ -22687,6 +22770,8 @@ function LiveRoomAvailability() {
       params.set('date', activeFilters.date);
       params.set('startTime', activeFilters.startTime);
       params.set('endTime', activeFilters.endTime);
+      params.set('slotRangeStart', activeFilters.slotRangeStart);
+      params.set('slotRangeEnd', activeFilters.slotRangeEnd);
       if (activeFilters.campusId) params.set('campusId', activeFilters.campusId);
       if (activeFilters.buildingId) params.set('buildingId', activeFilters.buildingId);
       if (activeFilters.blockId) params.set('blockId', activeFilters.blockId);
@@ -22832,6 +22917,37 @@ function LiveRoomAvailability() {
       equipmentRequired: filters.equipment || '',
       notes: '',
     });
+  };
+
+  const renderDailySlots = (room: any) => {
+    if (isVacantRoomsView) return null;
+    if (filtersNeedCheck) return <p className="mt-3 text-xs text-amber-700">Filters changed; recheck to see current daily intervals.</p>;
+    const slots = Array.isArray(room.recordedFreeSlots) ? room.recordedFreeSlots : [];
+    const busySlots = Array.isArray(room.recordedBusySlots) ? room.recordedBusySlots : [];
+    const view = dailySlotViews[String(room.id)];
+    const toggleView = (next: 'available' | 'busy') => {
+      setDailySlotViews(prev => ({ ...prev, [String(room.id)]: prev[String(room.id)] === next ? undefined : next }));
+      setSelectedBusySlot('');
+    };
+    return <div className="mt-3 text-xs text-slate-600">
+      <p className="font-bold text-slate-700">Recorded free intervals ({filters.slotRangeStart}–{filters.slotRangeEnd})</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" aria-expanded={view === 'available'} onClick={() => toggleView('available')} className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 font-semibold text-emerald-800 hover:bg-emerald-100">Available slots</button>
+        <button type="button" aria-expanded={view === 'busy'} onClick={() => toggleView('busy')} className="rounded-md border border-rose-300 bg-rose-50 px-2 py-1 font-semibold text-rose-800 hover:bg-rose-100">Booked / occupied slots</button>
+      </div>
+      {view === 'available' && (room.slotsUnavailableReason ? <p className="mt-2">{room.slotsUnavailableReason}</p> : slots.length === 0 ? <p className="mt-2">No recorded free intervals in this range.</p> : <div className="mt-2 flex flex-wrap gap-1">{slots.map((slot: any) => {
+        const canSelect = canBookRooms && room.directlyBookable && room.status !== 'Capacity Mismatch' && !filtersNeedCheck && !!lastAvailabilityCheck && !loadingResults && !isPastCampusSelection(filters.date, slot.startTime);
+        return <button key={`${slot.startTime}-${slot.endTime}`} type="button" disabled={!canSelect} title={canSelect ? 'Request this interval' : 'Monitoring only, past interval, or recheck required'} className="rounded-md border border-emerald-200 bg-white px-2 py-1 text-emerald-800 enabled:hover:border-emerald-400 disabled:cursor-default" onClick={() => {
+          openBookingModal(room);
+          setFilters(prev => ({ ...prev, startTime: slot.startTime, endTime: slot.endTime }));
+        }}>{slot.startTime}–{slot.endTime}</button>;
+      })}</div>)}
+      {view === 'busy' && (room.busySlotsUnavailableReason ? <p className="mt-2">{room.busySlotsUnavailableReason}</p> : busySlots.length === 0 ? <p className="mt-2">No recorded conflicts in this range.</p> : <div className="mt-2 space-y-1">{busySlots.map((slot: any, index: number) => {
+        const key = `${room.id}|${slot.startTime}|${slot.endTime}|${slot.type}|${index}`;
+        return <div key={key}><button type="button" aria-expanded={selectedBusySlot === key} className="rounded-md border border-rose-200 bg-white px-2 py-1 text-left text-rose-800 hover:bg-rose-50" onClick={() => setSelectedBusySlot(prev => prev === key ? '' : key)}>{slot.startTime}–{slot.endTime} · {slot.type}</button>{selectedBusySlot === key && <p className="mt-1 text-slate-600">{slot.type === 'Maintenance' ? 'Active maintenance blocks the whole display range until cleared; exact maintenance times are not recorded here.' : `${slot.type}. This interval is not available for booking; physical occupancy is not verified.`}</p>}</div>;
+      })}</div>)}
+      {view === 'available' && !room.directlyBookable && <p className="mt-1">Monitoring only; this room is not directly bookable.</p>}
+    </div>;
   };
 
   const handleBookingSubmit = async () => {
@@ -23035,6 +23151,11 @@ function LiveRoomAvailability() {
             </span>
           </div>
         )}
+        {!isVacantRoomsView && <div className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <p className="text-sm font-bold text-slate-800">Daily free-interval display range</p>
+          <p className="mt-1 text-xs text-slate-600">This is a search range, not campus operating hours. Pending requests do not reserve a slot; physical occupancy is not verified. Select a future interval to request it; final availability and booking rules are checked again.</p>
+          <div className="mt-3 flex flex-wrap gap-4"><label className="text-xs font-semibold">From <input type="time" value={filters.slotRangeStart} onChange={e => setFilters(prev => ({ ...prev, slotRangeStart: e.target.value }))} className="ml-2 rounded border border-slate-300 p-2" /></label><label className="text-xs font-semibold">To <input type="time" value={filters.slotRangeEnd} onChange={e => setFilters(prev => ({ ...prev, slotRangeEnd: e.target.value }))} className="ml-2 rounded border border-slate-300 p-2" /></label></div>
+        </div>}
 
         {isVacantRoomsView && (
           <div className="mb-6 rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-800">
@@ -23049,7 +23170,7 @@ function LiveRoomAvailability() {
             Timing-profile rules are applied only when you confirm an <span className="font-bold">Academic Regular</span> booking.
           </span>
           <span className="ml-1">
-            Utility rooms, storage rooms, and restrooms are hidden from this operational view by default.
+            Utility rooms, storage rooms, and restrooms are normally hidden; inventory-only buildings include them for record-keeping.
           </span>
         </div>
 
@@ -23168,7 +23289,7 @@ function LiveRoomAvailability() {
         <div className="mt-6 flex flex-wrap gap-3">
           <button
             onClick={() => void fetchAvailability()}
-            disabled={loadingLookups || loadingResults || filters.endTime <= filters.startTime}
+            disabled={loadingLookups || loadingResults || filters.endTime <= filters.startTime || !filters.slotRangeStart || !filters.slotRangeEnd || filters.slotRangeEnd <= filters.slotRangeStart}
             className="px-5 py-3 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800 disabled:opacity-50 flex items-center gap-2"
           >
             <Search size={18} />
@@ -23317,7 +23438,7 @@ function LiveRoomAvailability() {
         <div className="flex items-center justify-between mb-5">
           <div>
             <h3 className="text-xl font-bold text-slate-800">{isVacantRoomsView ? 'Vacant Rooms by Building, Block and Floor' : 'Live Availability Map'}</h3>
-            <p className="text-sm text-slate-500 mt-1">{isVacantRoomsView ? 'Bookable rooms without a recorded conflict are shown. Support-only spaces are excluded.' : 'Room statuses are based on recorded information and grouped by building and floor. Support-only spaces are excluded.'}</p>
+            <p className="text-sm text-slate-500 mt-1">{isVacantRoomsView ? 'Bookable rooms without a recorded conflict are shown. Support-only spaces are excluded.' : 'Room statuses use recorded information. Support-only spaces are normally excluded, except in inventory-only buildings.'}</p>
           </div>
           <div className="text-xs font-bold uppercase tracking-[0.2em] text-slate-400">{roomDrilldownMatchedRooms.length} rooms</div>
         </div>
@@ -23359,7 +23480,7 @@ function LiveRoomAvailability() {
                           {room.pendingRequestCount > 0 && <div className="mt-1 text-xs text-amber-700">{room.pendingRequestCount} pending; not reserved</div>}
                         </td>
                         <td className="px-4 py-4 text-sm text-slate-600">{room.currentUsage || '-'}</td>
-                        <td className="px-4 py-4 text-sm text-slate-600">{room.nextAvailableSlot || '-'}</td>
+                        <td className="px-4 py-4 text-sm text-slate-600">{room.nextAvailableSlot || '-'}{renderDailySlots(room)}</td>
                         <td className="px-4 py-4">
                           <div className="flex items-center gap-2">
                             <button onClick={() => setExpandedRoomId(prev => prev === room.id ? null : room.id)} className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200">
@@ -23413,8 +23534,11 @@ function LiveRoomAvailability() {
                           <p><span className="font-bold text-slate-700">Capacity:</span> {room.capacity}</p>
                           <p><span className="font-bold text-slate-700">Department Allocation:</span> {room.departmentName || 'Unmapped'}</p>
                           <p><span className="font-bold text-slate-700">Current Status:</span> {room.currentUsage || room.status}</p>
+                          {room.exclusivelyAssignedToChancellor && <p className="font-semibold text-slate-700">Exclusively assigned to the Chancellor — not bookable.</p>}
+                          {room.inventoryOnlyBuilding && !room.exclusivelyAssignedToChancellor && <><p className="font-semibold text-slate-700">Inventory / shared-use building — not bookable.</p><p>Room record status: {room.roomManagementStatus || 'Unknown'}{room.hasRecordedMaintenance ? ' · Maintenance recorded' : ''}</p></>}
                           {room.pendingRequestCount > 0 && <p className="text-amber-700">{room.pendingRequestCount} pending request(s); not reserved.</p>}
                           <p><span className="font-bold text-slate-700">Next Available:</span> {room.nextAvailableSlot || '-'}</p>
+                          {renderDailySlots(room)}
                           <p><span className="font-bold text-slate-700">Equipment:</span> {room.equipment.join(', ') || 'No equipment recorded'}</p>
                           {room.aliases?.length > 0 && <p className="text-xs text-blue-600">Aliases: {room.aliases.join(', ')}</p>}
                         </div>

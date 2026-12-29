@@ -37,21 +37,42 @@ test('availability and booking APIs share recorded room status rules', { timeout
     db.exec(`
       INSERT INTO campuses (id, campus_id, name) VALUES (1, 'C1', 'Test Campus');
       INSERT INTO buildings (id, building_id, campus_id, name) VALUES (1, 'B1', 1, 'Test Building');
+      INSERT INTO buildings (id, building_id, campus_id, name) VALUES (2, 'B2', 1, 'Chancellor Building');
+      INSERT INTO buildings (id, building_id, campus_id, name, booking_policy) VALUES (3, 'B3', 1, 'Library', 'inventory_only');
       INSERT INTO blocks (id, block_id, building_id, name) VALUES (1, 'BL1', 1, 'Test Block');
+      INSERT INTO blocks (id, block_id, building_id, name) VALUES (2, 'BL2', 2, 'Chancellor Block');
+      INSERT INTO blocks (id, block_id, building_id, name) VALUES (3, 'BL3', 3, 'Library Block');
       INSERT INTO floors (id, floor_id, block_id, floor_number) VALUES (1, 'F1', 1, 1);
+      INSERT INTO floors (id, floor_id, block_id, floor_number) VALUES (2, 'F2', 2, 1);
+      INSERT INTO floors (id, floor_id, block_id, floor_number) VALUES (3, 'F3', 3, 1);
       INSERT INTO schools (id, school_id, name) VALUES (1, 'S1', 'Test School');
       INSERT INTO departments (id, department_id, name, school_id) VALUES (1, 'D1', 'Test Department', 1);
+      INSERT INTO users (full_name, employee_id, role, email, password, school, department) SELECT 'Test HOD', 'HOD1', 'HOD', 'hod@example.test', password, 'Test School', 'Test Department' FROM users WHERE email = 'admin@smartcampus.ai';
+      INSERT INTO users (full_name, employee_id, role, email, password) SELECT 'Test Deputy', 'DEP1', 'Deputy Dean (P&M)', 'deputy@example.test', password FROM users WHERE email = 'admin@smartcampus.ai';
       INSERT INTO rooms (id, room_id, room_number, floor_id, room_type, capacity, status) VALUES
         (1, 'R1', 'Seminar', 1, 'Seminar Hall', 150, 'Available'),
         (2, 'R2', 'Auditorium', 1, 'Auditorium', 300, 'Available'),
         (3, 'R3', 'Booked', 1, 'Seminar Hall', 150, 'Available'),
         (4, 'R4', 'Maintenance', 1, 'Seminar Hall', 150, 'Maintenance'),
         (5, 'R5', 'Temporary', 1, 'Seminar Hall', 150, 'Available'),
-        (6, 'R6', 'Pending', 1, 'Seminar Hall', 150, 'Available');
+        (6, 'R6', 'Pending', 1, 'Seminar Hall', 150, 'Available'),
+        (7, 'R7', 'Restricted', 2, 'Seminar Hall', 150, 'Available'),
+        (8, 'R8', 'Library Reading', 3, 'Reading Room', 0, 'Available'),
+        (9, 'R9', 'Library Seminar', 3, 'Seminar Hall', 100, 'Available'),
+        (10, 'R10', 'Library Store', 3, 'Store', 0, 'Maintenance');
+      INSERT INTO equipment (equipment_id, room_id, type, name) VALUES ('EQ1', 1, 'AV', 'Test Projector');
+      INSERT INTO personnel_designations (id, designation_name, status) VALUES (100, 'Chancellor', 'Active');
+      INSERT INTO officials (id, official_code, full_name, status) VALUES (100, 'CH1', 'Test Chancellor', 'Active');
+      INSERT INTO official_responsibility_assignments (official_id, designation_id, assignment_kind, scope_type, status, effective_from, effective_to) VALUES (100, 100, 'Leadership', 'University', 'Active', '2020-01-01', '2035-12-31');
+      INSERT INTO space_assignments (official_id, assignee_type, scope_type, building_id, status, start_date, end_date, exclusive_to_chancellor) VALUES
+        (100, 'Official', 'Building', 2, 'Active', '2035-01-01', '2035-12-31', 1),
+        (100, 'Official', 'Building', 1, 'Active', '2035-01-01', '2035-12-31', 0);
       INSERT INTO schedules (schedule_id, room_id, day_of_week, start_time, end_time, course_name) VALUES ('S1', 2, '${weekday}', '09:00', '10:00', 'Class');
       INSERT INTO bookings (id, request_id, faculty_name, department_id, event_name, room_id, room_type, date, start_time, end_time, status) VALUES
         (1, 'B1', 'Test', 1, 'Approved event', 3, 'Seminar Hall', '${date}', '09:00', '10:00', 'Approved'),
-        (2, 'B2', 'Test', 1, 'Pending event', 6, 'Seminar Hall', '${date}', '09:00', '10:00', 'Pending');
+        (2, 'B2', 'Test', 1, 'Pending event', 6, 'Seminar Hall', '${date}', '09:00', '10:00', 'Pending'),
+        (3, 'B3', 'Test', 1, 'Existing request', 7, 'Seminar Hall', '${date}', '09:00', '10:00', 'Pending'),
+        (4, 'B4', 'Test', 1, 'Existing library request', 9, 'Seminar Hall', '${date}', '09:00', '10:00', 'Pending');
       INSERT INTO temporary_room_allocations (booking_id, room_id, temporary_department_id, approved_date, start_time, end_time, status) VALUES (100, 5, 1, '${date}', '09:00', '10:00', 'Upcoming');
     `);
     db.close();
@@ -59,7 +80,7 @@ test('availability and booking APIs share recorded room status rules', { timeout
     assert.equal(login.status, 200);
     const { token } = await login.json();
     const headers = { Authorization: `Bearer ${token}` };
-    const response = await fetch(`${base}/api/live-availability?date=${date}&startTime=09:00&endTime=10:00`, { headers });
+    const response = await fetch(`${base}/api/live-availability?date=${date}&startTime=09:00&endTime=10:00&slotRangeStart=08:00&slotRangeEnd=12:00`, { headers });
     assert.equal(response.status, 200);
     const snapshot = await response.json();
     const rooms = new Map(snapshot.rooms.map(room => [room.id, room]));
@@ -70,6 +91,35 @@ test('availability and booking APIs share recorded room status rules', { timeout
     assert.equal(rooms.get(5).status, 'Event Booked');
     assert.equal(rooms.get(6).pendingRequestCount, 1);
     assert.equal(rooms.get(6).availableForBooking, true);
+    assert.equal(rooms.get(7).status, 'Not Bookable');
+    assert.equal(rooms.get(7).availableForBooking, false);
+    assert.equal(rooms.get(7).exclusivelyAssignedToChancellor, true);
+    assert.deepEqual(rooms.get(7).recordedFreeSlots, []);
+    for (const id of [8, 9, 10]) {
+      assert.equal(rooms.get(id).inventoryOnlyBuilding, true);
+      assert.equal(rooms.get(id).status, 'Not Bookable');
+      assert.equal(rooms.get(id).availableForBooking, false);
+    }
+    assert.equal(rooms.get(10).roomManagementStatus, 'Maintenance');
+    assert.equal(rooms.get(10).hasRecordedMaintenance, true);
+    const disableExclusivity = await fetch(`${base}/api/space_assignments/1`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ exclusive_to_chancellor: 0 }) });
+    assert.equal(disableExclusivity.status, 200);
+    const whileDisabled = await fetch(`${base}/api/live-availability?date=${date}&startTime=09:00&endTime=10:00`, { headers });
+    assert.equal((await whileDisabled.json()).rooms.find(room => room.id === 7).availableForBooking, true);
+    const enableExclusivity = await fetch(`${base}/api/space_assignments/1`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ exclusive_to_chancellor: 1 }) });
+    assert.equal(enableExclusivity.status, 200);
+    const splitSlots = [{ startTime: '08:00', endTime: '09:00' }, { startTime: '10:00', endTime: '12:00' }];
+    for (const id of [2, 3, 5]) assert.deepEqual(rooms.get(id).recordedFreeSlots, splitSlots);
+    assert.deepEqual(rooms.get(2).recordedBusySlots, [{ startTime: '09:00', endTime: '10:00', type: 'Scheduled class' }]);
+    assert.deepEqual(rooms.get(3).recordedBusySlots, [{ startTime: '09:00', endTime: '10:00', type: 'Approved booking' }]);
+    assert.deepEqual(rooms.get(5).recordedBusySlots, [{ startTime: '09:00', endTime: '10:00', type: 'Temporary allocation' }]);
+    assert.deepEqual(rooms.get(6).recordedBusySlots, []);
+    for (const id of [1, 6]) assert.deepEqual(rooms.get(id).recordedFreeSlots, [{ startTime: '08:00', endTime: '12:00' }]);
+    assert.deepEqual(rooms.get(4).recordedFreeSlots, []);
+    assert.deepEqual(rooms.get(4).recordedBusySlots, [{ startTime: '08:00', endTime: '12:00', type: 'Maintenance' }]);
+    assert.match(rooms.get(4).slotsUnavailableReason, /Maintenance/);
+    const invalidRange = await fetch(`${base}/api/live-availability?date=${date}&startTime=09:00&endTime=10:00&slotRangeStart=18:00&slotRangeEnd=08:00`, { headers });
+    assert.equal(invalidRange.status, 400);
     const vacantResponse = await fetch(`${base}/api/rooms/vacant?date=${date}&time=09:00&duration=1`, { headers });
     assert.equal(vacantResponse.status, 200);
     const vacant = await vacantResponse.json();
@@ -77,6 +127,62 @@ test('availability and booking APIs share recorded room status rules', { timeout
     assert.equal(vacant.find(room => room.id === 6).pending_request_count, 1);
     const submit = await fetch(`${base}/api/bookings`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'TEST-CONFLICT', event_name: 'Test request', department_id: 1, room_id: 2, date, start_time: '09:00', end_time: '10:00', status: 'Pending' }) });
     assert.equal(submit.status, 400);
+    const restrictedSubmit = await fetch(`${base}/api/bookings`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'TEST-RESTRICTED', event_name: 'Test request', department_id: 1, room_id: 7, date, start_time: '09:00', end_time: '10:00', status: 'Pending' }) });
+    assert.equal(restrictedSubmit.status, 400);
+    assert.match((await restrictedSubmit.json()).error, /exclusively assigned to the Chancellor/i);
+    const librarySubmit = await fetch(`${base}/api/bookings`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'TEST-LIBRARY', event_name: 'Test request', department_id: 1, room_id: 9, date, start_time: '09:00', end_time: '10:00', status: 'Pending' }) });
+    assert.equal(librarySubmit.status, 400);
+    assert.match((await librarySubmit.json()).error, /inventory and shared use/i);
+    const libraryApproval = await fetch(`${base}/api/bookings/4`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'Approved' }) });
+    assert.equal(libraryApproval.status, 400);
+    assert.match((await libraryApproval.json()).error, /inventory and shared use/i);
+    const rejectLibraryRequest = await fetch(`${base}/api/bookings/4`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'Rejected' }) });
+    assert.equal(rejectLibraryRequest.status, 200);
+    const restrictedApproval = await fetch(`${base}/api/bookings/3`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'Approved' }) });
+    assert.equal(restrictedApproval.status, 400);
+    assert.match((await restrictedApproval.json()).error, /exclusively assigned to the Chancellor/i);
+    const rejectExisting = await fetch(`${base}/api/bookings/3`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'Rejected' }) });
+    assert.equal(rejectExisting.status, 200);
+    const afterEnd = await fetch(`${base}/api/live-availability?date=2036-01-01&startTime=09:00&endTime=10:00`, { headers });
+    assert.equal((await afterEnd.json()).rooms.find(room => room.id === 7).availableForBooking, true);
+    const resetLibraryPolicy = await fetch(`${base}/api/buildings/3`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ booking_policy: 'standard' }) });
+    assert.equal(resetLibraryPolicy.status, 200);
+    const afterReset = await fetch(`${base}/api/live-availability?date=${date}&startTime=09:00&endTime=10:00`, { headers });
+    assert.equal((await afterReset.json()).rooms.find(room => room.id === 9).availableForBooking, true);
+    const signIn = async email => {
+      const res = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: 'admin123' }) });
+      assert.equal(res.status, 200);
+      return { Authorization: `Bearer ${(await res.json()).token}`, 'Content-Type': 'application/json' };
+    };
+    const hodHeaders = await signIn('hod@example.test');
+    const deputyHeaders = await signIn('deputy@example.test');
+    const hodRooms = await fetch(`${base}/api/rooms`, { headers: hodHeaders });
+    assert.deepEqual(await hodRooms.json(), []);
+    const options = await fetch(`${base}/api/booking-filter-options`, { headers: hodHeaders });
+    assert.equal(options.status, 200);
+    const optionData = await options.json();
+    assert.ok(optionData.roomTypes.includes('Seminar Hall'));
+    assert.ok(optionData.roomTypes.includes('Auditorium'));
+    assert.ok(optionData.equipment.includes('Test Projector'));
+    const requestResponse = await fetch(`${base}/api/bookings`, { method: 'POST', headers: hodHeaders, body: JSON.stringify({ request_id: 'HOD-ADDITIONAL', event_name: 'HOD seminar', department_id: 1, request_type: 'Additional Room', room_type: 'Seminar Hall', date, start_time: '11:00', end_time: '12:00', status: 'Pending', purpose_type: 'Non-Academic' }) });
+    assert.equal(requestResponse.status, 200, await requestResponse.clone().text());
+    const request = await requestResponse.json();
+    assert.equal(request.room_id, null);
+    assert.ok(request.required_capacity == null);
+    const decide = body => fetch(`${base}/api/bookings/${request.id}`, { method: 'PUT', headers: deputyHeaders, body: JSON.stringify(body) });
+    const missingRoom = await decide({ status: 'Approved' });
+    assert.equal(missingRoom.status, 400);
+    const restrictedRoom = await decide({ room_id: 7 });
+    assert.equal(restrictedRoom.status, 400);
+    const assignRoom = await decide({ room_id: 1 });
+    assert.equal(assignRoom.status, 200, await assignRoom.clone().text());
+    const ready = await fetch(`${base}/api/bookings?decision=ready`, { headers: deputyHeaders });
+    assert.equal(ready.status, 200);
+    assert.ok((await ready.json()).some(item => item.id === request.id));
+    const hodApprove = await fetch(`${base}/api/bookings/${request.id}`, { method: 'PUT', headers: hodHeaders, body: JSON.stringify({ status: 'Approved' }) });
+    assert.equal(hodApprove.status, 403);
+    const approve = await decide({ status: 'Approved' });
+    assert.equal(approve.status, 200, await approve.clone().text());
   } finally {
     child.kill();
     await new Promise(resolve => child.exitCode != null ? resolve() : child.once('exit', resolve));

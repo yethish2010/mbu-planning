@@ -172,6 +172,60 @@ var isPastCampusWindow = (date, time, now) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time || "")) return true;
   return date < now.date || date === now.date && time.slice(0, 5) < now.time;
 };
+var assignmentCalendarDate = (value) => {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+  }
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value || "").trim());
+  return match?.[1] || "";
+};
+var getRecordedBusySlots = (rangeStart, rangeEnd, intervals) => {
+  const parse = (value) => {
+    const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value || "");
+    if (!match || +match[1] > 23 || +match[2] > 59 || +(match[3] || 0) > 59) return null;
+    return +match[1] * 3600 + +match[2] * 60 + +(match[3] || 0);
+  };
+  const format = (seconds) => `${String(Math.floor(seconds / 3600)).padStart(2, "0")}:${String(Math.floor(seconds % 3600 / 60)).padStart(2, "0")}${seconds % 60 ? `:${String(seconds % 60).padStart(2, "0")}` : ""}`;
+  const rangeFrom = parse(rangeStart), rangeTo = parse(rangeEnd);
+  if (rangeFrom == null || rangeTo == null || rangeFrom >= rangeTo) return null;
+  const result = [];
+  for (const item of intervals) {
+    const from = parse(item.start_time), to = parse(item.end_time);
+    if (from == null || to == null || from >= to) return null;
+    if (from < rangeTo && to > rangeFrom) result.push({ startTime: format(Math.max(from, rangeFrom)), endTime: format(Math.min(to, rangeTo)), type: item.type });
+  }
+  return result.sort((a, b) => a.startTime.localeCompare(b.startTime) || a.endTime.localeCompare(b.endTime) || a.type.localeCompare(b.type));
+};
+var findRecordedFreeSlots = (rangeStart, rangeEnd, intervals) => {
+  const parse = (value) => {
+    const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value || "");
+    if (!match) return null;
+    const [, h, m, s = "0"] = match;
+    if (+h > 23 || +m > 59 || +s > 59) return null;
+    return +h * 3600 + +m * 60 + +s;
+  };
+  const start = parse(rangeStart), end = parse(rangeEnd);
+  if (start == null || end == null || start >= end) return [];
+  const busy = [];
+  for (const item of intervals) {
+    const from = parse(item.start_time), to = parse(item.end_time);
+    if (from == null || to == null || from >= to) return null;
+    if (from < end && to > start) busy.push({ start: Math.max(start, from), end: Math.min(end, to) });
+  }
+  busy.sort((a, b) => a.start - b.start || a.end - b.end);
+  const format = (value) => {
+    const h = Math.floor(value / 3600), m = Math.floor(value % 3600 / 60), s = value % 60;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}${s ? `:${String(s).padStart(2, "0")}` : ""}`;
+  };
+  const result = [];
+  let cursor = start;
+  for (const item of busy) {
+    if (item.start > cursor) result.push({ startTime: format(cursor), endTime: format(item.start) });
+    cursor = Math.max(cursor, item.end);
+  }
+  if (cursor < end) result.push({ startTime: format(cursor), endTime: format(end) });
+  return result;
+};
 var findNextRecordedWindow = (startTime, endTime, intervals) => {
   const toMinutes = (value) => {
     const [hours, minutes] = value.split(":").map(Number);
@@ -716,6 +770,7 @@ var getPrimarySchemaSql = (dialect) => {
       campus_id INTEGER NOT NULL,
       name TEXT NOT NULL,
       structure_type TEXT DEFAULT 'direct',
+      booking_policy TEXT NOT NULL DEFAULT 'standard',
       planned_block_count INTEGER DEFAULT 0,
       planned_floor_count INTEGER DEFAULT 0,
       first_floor_number INTEGER DEFAULT 0,
@@ -936,6 +991,7 @@ var getPrimarySchemaSql = (dialect) => {
       room_id INTEGER,
       assignment_role TEXT,
       use_mode TEXT NOT NULL DEFAULT 'Administrative',
+      exclusive_to_chancellor INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'Active',
       start_date DATE,
       end_date DATE,
@@ -1227,6 +1283,7 @@ var ensureBookingColumnsReady = async () => {
 };
 await ensureBookingColumnsReady();
 await ensureColumn("buildings", "structure_type", "TEXT DEFAULT 'direct'");
+await ensureColumn("buildings", "booking_policy", "TEXT NOT NULL DEFAULT 'standard'");
 await ensureColumn("buildings", "planned_block_count", "INTEGER DEFAULT 0");
 await ensureColumn("buildings", "planned_floor_count", "INTEGER DEFAULT 0");
 await ensureColumn("buildings", "first_floor_number", "INTEGER DEFAULT 0");
@@ -1277,6 +1334,7 @@ await ensureColumn("users", "dashboard_view_mode", "TEXT");
 await ensureColumn("users", "force_password_change", "INTEGER DEFAULT 0");
 await ensureColumn("official_responsibility_assignments", "official_id", "INTEGER");
 await ensureColumn("space_assignments", "official_id", "INTEGER");
+await ensureColumn("space_assignments", "exclusive_to_chancellor", "INTEGER NOT NULL DEFAULT 0");
 await ensureColumn("bookings", "requester_user_id", "INTEGER");
 await ensureColumn("user_school_assignments", "is_primary", "INTEGER DEFAULT 0");
 await ensureColumn("user_school_assignments", "valid_from", "DATE");
@@ -2222,6 +2280,33 @@ var validateRoomHierarchy = async (room, excludeId) => {
 var findRecordById = (records, id) => {
   if (id == null || id === "") return null;
   return (Array.isArray(records) ? records : []).find((record) => idsEqual(record?.id, id)) || null;
+};
+var getChancellorBuildingIds = async (date) => {
+  const rows = await db.prepare(`
+    SELECT sa.building_id, sa.start_date, sa.end_date, ora.effective_from, ora.effective_to
+    FROM space_assignments sa
+    JOIN official_responsibility_assignments ora ON ora.official_id = sa.official_id
+    JOIN personnel_designations pd ON pd.id = ora.designation_id
+    WHERE sa.assignee_type = 'Official' AND sa.scope_type = 'Building'
+      AND COALESCE(sa.exclusive_to_chancellor, 0) = 1
+      AND LOWER(TRIM(sa.status)) = 'active'
+      AND LOWER(TRIM(ora.status)) = 'active'
+      AND LOWER(TRIM(pd.status)) = 'active'
+      AND LOWER(TRIM(pd.designation_name)) = 'chancellor'
+  `).all();
+  const inRange = (from, to) => {
+    const start = assignmentCalendarDate(from), end = assignmentCalendarDate(to);
+    return (!start || start <= date) && (!end || end >= date);
+  };
+  return new Set(rows.filter((row) => inRange(row.start_date, row.end_date) && inRange(row.effective_from, row.effective_to)).map((row) => String(row.building_id)));
+};
+var getBuildingBookingRestriction = async (roomId, date) => {
+  if (!roomId) return null;
+  const room = await db.prepare(`SELECT b.building_id, building.booking_policy FROM rooms r JOIN floors f ON f.id = r.floor_id JOIN blocks b ON b.id = f.block_id JOIN buildings building ON building.id = b.building_id WHERE r.id = ?`).get(roomId);
+  if (room?.booking_policy === "inventory_only") return "This building is designated for inventory and shared use only; its rooms are not bookable.";
+  const bookingDate = normalizeIsoDate(date);
+  if (!room || !bookingDate) return null;
+  return (await getChancellorBuildingIds(bookingDate)).has(String(room.building_id)) ? "This building is exclusively assigned to the Chancellor and its rooms are not bookable." : null;
 };
 var getBookableRoomError = async (roomId, context) => {
   if (!roomId) return null;
@@ -3193,7 +3278,7 @@ var getEffectiveSchedulesForDate = async (date, predicate) => {
   const filteredSchedules = predicate ? deduplicatedSchedules.filter(predicate) : deduplicatedSchedules;
   return filterSchedulesByAcademicCalendar(filteredSchedules, normalizedDate);
 };
-var ensureNotificationsTable = async () => {
+var initializeNotificationsTable = async () => {
   const idDefinition = db.dialect === "postgres" ? "SERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
   const timestampType = db.dialect === "postgres" ? "TIMESTAMP" : "DATETIME";
   await db.exec(`
@@ -3226,7 +3311,7 @@ var ensureNotificationReadsTable = async () => {
   `);
   await db.exec("CREATE INDEX IF NOT EXISTS idx_notification_reads_user_notification ON notification_reads (user_id, notification_id)");
 };
-var ensureBookingActivityTable = async () => {
+var initializeBookingActivityTable = async () => {
   const idDefinition = db.dialect === "postgres" ? "SERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
   const timestampType = db.dialect === "postgres" ? "TIMESTAMP" : "DATETIME";
   await db.exec(`
@@ -3277,7 +3362,7 @@ var ensureBookingAlternativesTable = async () => {
     );
   `);
 };
-var ensureTemporaryRoomAllocationsTable = async () => {
+var initializeTemporaryRoomAllocationsTable = async () => {
   const idDefinition = db.dialect === "postgres" ? "SERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
   const timestampType = db.dialect === "postgres" ? "TIMESTAMP" : "DATETIME";
   await db.exec(`
@@ -3304,6 +3389,19 @@ var ensureTemporaryRoomAllocationsTable = async () => {
     );
   `);
 };
+var onceInitialized = (initialize) => {
+  let pending = null;
+  return () => {
+    if (!pending) pending = initialize().catch((error) => {
+      pending = null;
+      throw error;
+    });
+    return pending;
+  };
+};
+var ensureNotificationsTable = onceInitialized(initializeNotificationsTable);
+var ensureBookingActivityTable = onceInitialized(initializeBookingActivityTable);
+var ensureTemporaryRoomAllocationsTable = onceInitialized(initializeTemporaryRoomAllocationsTable);
 await ensureNotificationsTable();
 await ensureNotificationReadsTable();
 await ensureBookingActivityTable();
@@ -3573,7 +3671,11 @@ var syncUserOfficialLink = async (database, userId, officialId) => {
       throw new Error("The selected Official Directory record is already linked to another user. Edit that existing user instead, or correct the link in Official Directory first.");
     }
   }
-  await database.prepare("UPDATE officials SET linked_user_id = NULL WHERE linked_user_id = ? AND (? IS NULL OR id <> ?)").run(userId, officialId, officialId);
+  if (officialId === null) {
+    await database.prepare("UPDATE officials SET linked_user_id = NULL WHERE linked_user_id = ?").run(userId);
+  } else {
+    await database.prepare("UPDATE officials SET linked_user_id = NULL WHERE linked_user_id = ? AND id <> ?").run(userId, officialId);
+  }
   if (officialId !== null) {
     await database.prepare("UPDATE officials SET linked_user_id = ? WHERE id = ?").run(userId, officialId);
   }
@@ -4870,6 +4972,9 @@ var validateFacultyRecord = (record) => {
   if (!normalizeSimpleTextField(record?.faculty_status)) throw new Error("Faculty Status is required.");
 };
 var validateTableSpecificPayload = (tableName, record) => {
+  if (tableName === "buildings" && record?.booking_policy != null && !["standard", "inventory_only"].includes(record.booking_policy)) {
+    throw new Error("Invalid building booking policy.");
+  }
   if (tableName === "faculties") {
     validateFacultyRecord(record);
   }
@@ -5517,7 +5622,9 @@ var getSharedAvailabilitySnapshot = async ({
   includeMaintenanceRooms = true,
   markRecommendedStatus = false,
   visibilityScope = "bookable",
-  allowedRoomIds = null
+  allowedRoomIds = null,
+  slotRangeStart = "08:00",
+  slotRangeEnd = "17:00"
 }) => {
   await ensureBookingColumnsReady();
   await ensureTemporaryRoomAllocationsTable();
@@ -5532,7 +5639,8 @@ var getSharedAvailabilitySnapshot = async ({
     maintenance,
     approvedBookings,
     pendingBookings,
-    temporaryAllocations
+    temporaryAllocations,
+    chancellorBuildingIds
   ] = await Promise.all([
     db.prepare(`
       SELECT
@@ -5549,6 +5657,7 @@ var getSharedAvailabilitySnapshot = async ({
         b.name as block_name,
         bld.id as building_id,
         bld.name as building_name,
+        bld.booking_policy as building_booking_policy,
         c.id as campus_id,
         c.name as campus_name
       FROM rooms r
@@ -5589,7 +5698,8 @@ var getSharedAvailabilitySnapshot = async ({
       FROM temporary_room_allocations
       WHERE approved_date = ?
         AND status IN ('Upcoming', 'Active')
-    `).all(date)
+    `).all(date),
+    getChancellorBuildingIds(date)
   ]);
   const normalizedRoomType = normalizeRoomTypeValue(roomType);
   const normalizedEquipmentFilter = normalizeDuplicateValue(equipmentFilter || "");
@@ -5629,14 +5739,14 @@ var getSharedAvailabilitySnapshot = async ({
   );
   const inventoryRoomCount = allRoomsRaw.length;
   const hierarchyLinkedRoomCount = roomsRaw.length;
-  const operationalRoomCount = roomsRaw.filter((room) => isLiveAvailabilityVisibleRoom(room)).length;
+  const operationalRoomCount = roomsRaw.filter((room) => room.building_booking_policy === "inventory_only" || isLiveAvailabilityVisibleRoom(room)).length;
   const hierarchyExcludedRoomCount = Math.max(0, inventoryRoomCount - hierarchyLinkedRoomCount);
   const supportRoomsExcluded = Math.max(0, hierarchyLinkedRoomCount - operationalRoomCount);
   const roomCandidates = roomsRaw.filter((room) => {
     const roomKey = room.id?.toString() || "";
     if (allowedRoomIds && !allowedRoomIds.has(roomKey)) return false;
-    const bookable = isBookableAvailabilityRoom(room);
-    const visible = visibilityScope === "live" ? isLiveAvailabilityVisibleRoom(room) : bookable;
+    const bookable = isBookableAvailabilityRoom(room) && room.building_booking_policy !== "inventory_only" && !chancellorBuildingIds.has(String(room.building_id));
+    const visible = visibilityScope === "live" ? room.building_booking_policy === "inventory_only" || isLiveAvailabilityVisibleRoom(room) : bookable;
     if (!visible && !(includeMaintenanceRooms && room.status === "Maintenance" && visibilityScope === "live" && isLiveAvailabilityVisibleRoom(room))) return false;
     if (campusId && !idsEqual(room.campus_id, campusId)) return false;
     if (buildingId && !idsEqual(room.building_id, buildingId)) return false;
@@ -5707,7 +5817,10 @@ var getSharedAvailabilitySnapshot = async ({
   };
   const roomRows = roomCandidates.map((room) => {
     const roomKey = room.id?.toString() || "";
-    const roomBookable = isBookableAvailabilityRoom(room);
+    const isChancellorBuilding = chancellorBuildingIds.has(String(room.building_id));
+    const isInventoryOnlyBuilding = room.building_booking_policy === "inventory_only";
+    const buildingRestricted = isChancellorBuilding || isInventoryOnlyBuilding;
+    const roomBookable = isBookableAvailabilityRoom(room) && !buildingRestricted;
     const roomTypeLabel = normalizeRoomTypeValue(room.room_type) || room.room_type || "Room";
     const roomCapacity = parseInt(room.capacity, 10) || 0;
     const roomEquipment = (equipmentByRoomId.get(roomKey) || []).map((item) => item.name).filter(Boolean);
@@ -5728,7 +5841,13 @@ var getSharedAvailabilitySnapshot = async ({
     let status = roomBookable ? "Available" : "Not Bookable";
     let statusReason = roomBookable ? "Available according to recorded schedules, approved bookings and temporary allocations. Physical occupancy is not verified." : "No recorded conflict in the selected window, but this room is not configured as directly bookable.";
     let currentUsage = "";
-    if (roomMaintenance.length > 0 || room.status === "Maintenance") {
+    if (isChancellorBuilding) {
+      status = "Not Bookable";
+      statusReason = "Exclusively assigned to the Chancellor; rooms in this building are not bookable.";
+    } else if (isInventoryOnlyBuilding) {
+      status = "Not Bookable";
+      statusReason = `Building designated for inventory and shared use only; rooms are not bookable. Room record status: ${room.status || "Unknown"}.${roomMaintenance.length > 0 || room.status === "Maintenance" ? " Maintenance is recorded." : ""}`;
+    } else if (roomMaintenance.length > 0 || room.status === "Maintenance") {
       status = "Maintenance";
       statusReason = roomMaintenance.map((item) => `${item.equipment_name || "Maintenance issue"}${item.issue_description ? ` - ${item.issue_description}` : ""}${item.status ? ` (${item.status})` : ""}${item.reported_date ? ` [Reported ${item.reported_date}]` : ""}`).join("; ") || "Room is marked under maintenance.";
     } else if (roomSchedules.length > 0) {
@@ -5806,6 +5925,13 @@ var getSharedAvailabilitySnapshot = async ({
       const nextStart = findNextRecordedWindow(startTime, endTime, [...allRoomSchedules, ...allRoomBookings, ...allRoomTemporaryAllocations]);
       nextAvailableSlot = nextStart ? `${nextStart} for ${duration} minutes (recorded availability)` : "No matching window found today";
     }
+    const recordedFreeSlots = buildingRestricted || roomMaintenance.length || room.status === "Maintenance" ? [] : findRecordedFreeSlots(slotRangeStart, slotRangeEnd, [...allRoomSchedules, ...allRoomBookings, ...allRoomTemporaryAllocations]);
+    const recordedBusySlots = buildingRestricted ? [] : getRecordedBusySlots(slotRangeStart, slotRangeEnd, [
+      ...allRoomSchedules.map((item) => ({ start_time: item.start_time, end_time: item.end_time, type: "Scheduled class" })),
+      ...allRoomBookings.map((item) => ({ start_time: item.start_time, end_time: item.end_time, type: "Approved booking" })),
+      ...allRoomTemporaryAllocations.map((item) => ({ start_time: item.start_time, end_time: item.end_time, type: "Temporary allocation" }))
+    ]);
+    if (recordedBusySlots && !buildingRestricted && (roomMaintenance.length || room.status === "Maintenance")) recordedBusySlots.unshift({ startTime: slotRangeStart, endTime: slotRangeEnd, type: "Maintenance" });
     return {
       id: room.id,
       roomId: room.room_id,
@@ -5826,6 +5952,15 @@ var getSharedAvailabilitySnapshot = async ({
       statusReason,
       currentUsage,
       nextAvailableSlot,
+      recordedFreeSlots: recordedFreeSlots || [],
+      recordedBusySlots: recordedBusySlots || [],
+      busySlotsUnavailableReason: buildingRestricted ? "This building is not bookable; booking intervals are not shown." : recordedBusySlots === null ? "Cannot display all recorded conflicts: a conflict has invalid or incomplete times." : "",
+      slotsUnavailableReason: isChancellorBuilding ? "Exclusively assigned to the Chancellor; not bookable." : isInventoryOnlyBuilding ? "Inventory and shared-use building; not bookable." : roomMaintenance.length || room.status === "Maintenance" ? "Maintenance prevents availability until cleared." : recordedFreeSlots === null ? "Cannot calculate slots: a recorded conflict has invalid or incomplete times." : "",
+      directlyBookable: roomBookable,
+      exclusivelyAssignedToChancellor: isChancellorBuilding,
+      inventoryOnlyBuilding: isInventoryOnlyBuilding,
+      roomManagementStatus: room.status || null,
+      hasRecordedMaintenance: roomMaintenance.length > 0 || room.status === "Maintenance",
       equipment: roomEquipment,
       recommendationScore,
       availableForBooking: status === "Available" && roomBookable,
@@ -5964,6 +6099,7 @@ var bookingDeanWorkflowStatuses = ["Approved", "Rejected", "Postponed", "No Room
 var bookingRequesterRevisionStatuses = ["No Room Available", "Waitlisted", "Clarification Required", "Postponed", "Awaiting Alternative Response"];
 var normalizeBookingRequestType = (value) => value?.toString().trim() === "Additional Room" ? "Additional Room" : "Department Room";
 var isAdditionalRoomBooking = (booking) => normalizeBookingRequestType(booking?.request_type) === "Additional Room";
+var hasInvalidOptionalCapacity = (value) => value !== void 0 && value !== null && value !== "" && (!/^\d+$/.test(String(value).trim()) || Number(value) < 1 || !Number.isSafeInteger(Number(value)));
 var normalizeBookingRequesterValue = (value) => value?.toString().trim().toLowerCase() || "";
 var isBookingRequester = (booking, user) => {
   const bookingRequesterUserId = booking?.requester_user_id?.toString().trim();
@@ -5989,6 +6125,8 @@ var canManageSpaceAssignments = (role) => {
 };
 var normalizeSpaceAssignmentPayload = async (payload) => {
   const next = { ...payload || {} };
+  if (next.start_date) next.start_date = assignmentCalendarDate(next.start_date) || next.start_date;
+  if (next.end_date) next.end_date = assignmentCalendarDate(next.end_date) || next.end_date;
   const assigneeType = next.assignee_type?.toString().trim();
   const scopeType = next.scope_type?.toString().trim();
   if (!["Official", "Department"].includes(assigneeType)) {
@@ -5996,6 +6134,10 @@ var normalizeSpaceAssignmentPayload = async (payload) => {
   }
   if (!["Building", "Block", "Floor", "Room"].includes(scopeType)) {
     throw new Error("Select Building, Block, Floor, or Room as the assignment scope.");
+  }
+  next.exclusive_to_chancellor = normalizeBooleanLikeValue(next.exclusive_to_chancellor, false) ? 1 : 0;
+  if (next.exclusive_to_chancellor && (assigneeType !== "Official" || scopeType !== "Building")) {
+    throw new Error("Chancellor exclusivity is available only for an official's building assignment.");
   }
   if (assigneeType === "Official") {
     if (!next.official_id && next.official_user_id) {
@@ -6025,6 +6167,10 @@ var normalizeSpaceAssignmentPayload = async (payload) => {
     const isHodOfficial = normalizeRoleLabel(official.role) === "hod" || isHodDesignationName(official.designation);
     if (!activeResponsibilities && !isHodOfficial) {
       throw new Error("Assign an active Leadership or Department Responsibility to this official before assigning space.");
+    }
+    if (next.exclusive_to_chancellor) {
+      const chancellor = await db.prepare(`SELECT ora.id FROM official_responsibility_assignments ora JOIN personnel_designations pd ON pd.id = ora.designation_id WHERE ora.official_id = ? AND LOWER(TRIM(ora.status)) = 'active' AND LOWER(TRIM(pd.status)) = 'active' AND LOWER(TRIM(pd.designation_name)) = 'chancellor' LIMIT 1`).get(next.official_id);
+      if (!chancellor) throw new Error("Chancellor exclusivity requires an active Chancellor designation for this official.");
     }
     next.department_id = null;
     next.official_user_id = null;
@@ -6445,7 +6591,7 @@ var applyBookingQueryFilters = (bookings, query) => {
     if (requestedAssignment === "assigned" && !booking?.room_id) return false;
     if (requestedAssignment === "unassigned" && booking?.room_id) return false;
     if (requestedDecision === "ready") {
-      const isReadyForDecision = booking?.status === "HOD Recommended" || booking?.request_type === "Additional Room" && ["Pending", "HOD Recommended"].includes(booking?.status) && !!booking?.room_id;
+      const isReadyForDecision = ["Pending", "HOD Recommended"].includes(booking?.status) && !!booking?.room_id;
       if (!isReadyForDecision) return false;
     }
     return true;
@@ -7006,12 +7152,13 @@ var createCrudRoutes = (tableName, idField = "id") => {
         const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
         const countRow = await db.prepare(`SELECT COUNT(*) as total FROM ${tableName} ${whereSql}`).get(...values);
         const total = Number(countRow?.total || 0);
-        const items2 = await db.prepare(`
+        let items2 = await db.prepare(`
           SELECT * FROM ${tableName}
           ${whereSql}
           ORDER BY ${sortKey} ${requestedSortDir.toUpperCase()}
           LIMIT ? OFFSET ?
         `).all(...values, requestedPageSize, (requestedPage - 1) * requestedPageSize);
+        if (tableName === "space_assignments") items2 = items2.map((item) => ({ ...item, start_date: assignmentCalendarDate(item.start_date) || null, end_date: assignmentCalendarDate(item.end_date) || null }));
         if (!wantsPagination) {
           return res.json(items2);
         }
@@ -7027,6 +7174,7 @@ var createCrudRoutes = (tableName, idField = "id") => {
         if (cached) return res.json(cached);
       }
       const items = await db.prepare(`SELECT * FROM ${tableName}`).all();
+      if (tableName === "space_assignments") return res.json(items.map((item) => ({ ...item, start_date: assignmentCalendarDate(item.start_date) || null, end_date: assignmentCalendarDate(item.end_date) || null })));
       if (tableName === "schedules") {
         const hydratedItems = await backfillMissingScheduleCodes(items);
         const deduplicatedItems = deduplicateSchedules(hydratedItems).kept;
@@ -7388,11 +7536,13 @@ var createCrudRoutes = (tableName, idField = "id") => {
         }
         if (!requiresAssignedRoom) {
           req.body.room_id = null;
-          if (!req.body.required_capacity && !req.body.student_count) {
-            return res.status(400).json({ error: "Required capacity is needed for an additional room request." });
+          if (hasInvalidOptionalCapacity(req.body.required_capacity) || hasInvalidOptionalCapacity(req.body.student_count)) {
+            return res.status(400).json({ error: "Capacity must be a positive whole number when provided." });
           }
         }
         if (req.body.room_id) {
+          const restrictionError = await getBuildingBookingRestriction(req.body.room_id, req.body.date);
+          if (restrictionError) return res.status(400).json({ error: restrictionError });
           const bookableError = await getBookableRoomError(req.body.room_id);
           if (bookableError) return res.status(400).json({ error: bookableError });
         }
@@ -7739,11 +7889,15 @@ var createCrudRoutes = (tableName, idField = "id") => {
           return res.status(400).json({ error: "Please select a room for a department room booking." });
         }
         if (!requiresAssignedRoom) {
-          if (!nextBooking.required_capacity && !nextBooking.student_count) {
-            return res.status(400).json({ error: "Required capacity is needed for an additional room request." });
+          if (hasInvalidOptionalCapacity(nextBooking.required_capacity) || hasInvalidOptionalCapacity(nextBooking.student_count)) {
+            return res.status(400).json({ error: "Capacity must be a positive whole number when provided." });
           }
         }
         if (nextBooking.room_id) {
+          if (!["Rejected", "Postponed", "No Room Available", "Waitlisted", "Clarification Required"].includes(nextBooking.status)) {
+            const restrictionError = await getBuildingBookingRestriction(nextBooking.room_id, nextBooking.date);
+            if (restrictionError) return res.status(400).json({ error: restrictionError });
+          }
           const bookableError = await getBookableRoomError(nextBooking.room_id);
           if (bookableError) return res.status(400).json({ error: bookableError });
         }
@@ -7767,10 +7921,10 @@ var createCrudRoutes = (tableName, idField = "id") => {
         }
         if (bookingDeanWorkflowStatuses.includes(requestedStatus)) {
           const deanCanDecide = isAdminRole(role) || ["Dean (P&M)"].includes(role);
-          const deputyCanDecide = role === "Deputy Dean (P&M)" && existingItem.status === "HOD Recommended";
+          const deputyCanDecide = role === "Deputy Dean (P&M)" && ["Pending", "HOD Recommended"].includes(existingItem.status);
           const requesterCanCancel = requestedStatus === "Rejected" && isRequester;
           if (!deanCanDecide && !deputyCanDecide && !requesterCanCancel) {
-            return res.status(403).json({ error: "Deputy Dean can decide only after HOD recommendation. Dean (P&M) can decide directly." });
+            return res.status(403).json({ error: "Only an authorised planning officer or administrator can decide this request." });
           }
         }
         if (requestedStatus === "Pending" && !isRequester && !(isAdminRole(role) || ["Dean (P&M)"].includes(role))) {
@@ -8735,6 +8889,11 @@ app.post("/api/bookings/:id/revise", authenticate, async (req, res) => {
     }
     const revisedNote = req.body.revision_note?.toString().trim() || req.body.notes?.toString().trim() || "";
     for (const item of workflowItems) {
+      if (isAdditionalRoomBooking(item)) continue;
+      const restrictionError = await getBuildingBookingRestriction(item.room_id, revisedDate || item.date);
+      if (restrictionError) return res.status(400).json({ error: restrictionError });
+    }
+    for (const item of workflowItems) {
       await db.prepare(`
         UPDATE bookings
         SET
@@ -9331,6 +9490,19 @@ app.get("/api/dashboard/overview", authenticate, async (_req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+app.get("/api/booking-filter-options", authenticate, async (_req, res) => {
+  try {
+    const [catalog, roomTypes, equipment] = await Promise.all([
+      db.prepare("SELECT type_name AS name FROM room_type_catalog WHERE LOWER(COALESCE(status, 'active')) = 'active'").all(),
+      db.prepare("SELECT DISTINCT room_type AS name FROM rooms WHERE room_type IS NOT NULL AND TRIM(room_type) <> ''").all(),
+      db.prepare("SELECT DISTINCT name FROM equipment WHERE name IS NOT NULL AND TRIM(name) <> ''").all()
+    ]);
+    const names = (rows) => Array.from(new Set(rows.map((row) => row.name?.toString().trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+    res.json({ roomTypes: names([...catalog, ...roomTypes]), equipment: names(equipment) });
+  } catch (error) {
+    res.status(500).json({ error: "Could not load room type and equipment options." });
+  }
+});
 app.get("/api/rooms/vacant", authenticate, async (req, res) => {
   await ensureTemporaryRoomAllocationsTable();
   await refreshTemporaryRoomAllocationStatuses();
@@ -9386,6 +9558,8 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
   const minCapacityRaw = req.query.minCapacity?.toString().trim() || "";
   const equipmentFilter = req.query.equipment?.toString().trim() || "";
   const availableOnly = req.query.availableOnly?.toString() === "1";
+  const slotRangeStart = req.query.slotRangeStart?.toString().trim() || "08:00";
+  const slotRangeEnd = req.query.slotRangeEnd?.toString().trim() || "17:00";
   if (!date || !startTime || !endTime) {
     return res.status(400).json({ error: "Date, start time, and end time are required." });
   }
@@ -9394,6 +9568,9 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
   }
   if (startTime >= endTime) {
     return res.status(400).json({ error: "End time must be later than start time." });
+  }
+  if (![slotRangeStart, slotRangeEnd].every((value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)) || slotRangeStart >= slotRangeEnd) {
+    return res.status(400).json({ error: "Daily slot range must have valid start and end times, with end after start." });
   }
   const campusNow = getCampusDateTimeParts();
   if (isPastDateTime(date, startTime) && (date < campusNow.date || endTime.slice(0, 5) <= campusNow.time)) {
@@ -9420,7 +9597,9 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
       includeMaintenanceRooms: true,
       markRecommendedStatus: true,
       visibilityScope: "live",
-      allowedRoomIds: scopedRoomIds
+      allowedRoomIds: scopedRoomIds,
+      slotRangeStart,
+      slotRangeEnd
     });
     const responseRooms = availableOnly ? snapshot.rooms.filter((room) => room.availableForBooking) : snapshot.rooms;
     res.json({
