@@ -19751,6 +19751,9 @@ function BookingManagement() {
   const [bookingStatusError, setBookingStatusError] = useState('');
   const bookingStatusInFlight = useRef(false);
   const [bookingAllocationModal, setBookingAllocationModal] = useState<{ booking: any; room: any; note: string } | null>(null);
+  const [bookingAllocationProgress, setBookingAllocationProgress] = useState<{ completed: number; total: number } | null>(null);
+  const [bookingAllocationError, setBookingAllocationError] = useState('');
+  const bookingAllocationInFlight = useRef(false);
   const [bookingAlternativeModal, setBookingAlternativeModal] = useState<{
     booking: any;
     suggestedDate: string;
@@ -20744,13 +20747,14 @@ function BookingManagement() {
     const bookingItems = getBookingItems(booking);
     const statusRemark = remark.trim();
     let completed = 0;
+    const warnings: string[] = [];
     const completedDates: string[] = [];
     let currentDate = '';
     bookingStatusInFlight.current = true;
     setBookingStatusProgress({ completed, total: bookingItems.length });
     try {
       for (const item of bookingItems) {
-        currentDate = item.date || 'unknown date';
+        currentDate = normalizeComparableDateValue(item.date) || 'unknown date';
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 45000);
         try {
@@ -20765,6 +20769,8 @@ function BookingManagement() {
             const err = await res.json().catch(() => ({}));
             throw new Error(err.error || `The server returned HTTP ${res.status}.`);
           }
+          const result = await res.json().catch(() => ({}));
+          if (result.warning) warnings.push(result.warning);
           completed += 1;
           completedDates.push(currentDate);
           setBookingStatusProgress({ completed, total: bookingItems.length });
@@ -20774,8 +20780,8 @@ function BookingManagement() {
       }
       setBookingStatusModal(null);
       setBookingMessage({
-      type: 'success',
-      text: status === 'Rejected'
+      type: warnings.length ? 'error' : 'success',
+      text: warnings.length ? Array.from(new Set(warnings)).join(' ') : status === 'Rejected'
         ? (isBookingRequester(booking) ? 'Request cancelled.' : 'Request rejected.')
         : status === 'Postponed'
           ? 'Postpone request sent to the requester.'
@@ -20794,7 +20800,7 @@ function BookingManagement() {
     } catch (error: any) {
       const reason = error?.name === 'AbortError' ? 'The server did not respond in time.' : (error?.message || 'The update could not be completed.');
       setBookingStatusError(`${reason} ${completed} of ${bookingItems.length} update(s) received a success response${completedDates.length ? ` (${completedDates.join(', ')})` : ''}. The result for ${currentDate || 'the current item'} may be uncertain; later items were not attempted. Close this dialog and review each date before trying again.`);
-      try { await fetchMyBookings(); } catch (refreshError) { console.error(refreshError); }
+      void fetchMyBookings().catch(console.error);
     } finally {
       bookingStatusInFlight.current = false;
       setBookingStatusProgress(null);
@@ -20813,6 +20819,7 @@ function BookingManagement() {
       setBookingMessage({ type: 'error', text: 'The selected room could not be found.' });
       return;
     }
+    setBookingAllocationError('');
     setBookingAllocationModal({
       booking,
       room: selectedRoom,
@@ -20821,13 +20828,21 @@ function BookingManagement() {
   };
 
   const submitRoomAssignment = async () => {
-    if (!bookingAllocationModal) return;
+    if (!bookingAllocationModal || bookingAllocationInFlight.current || bookingAllocationError) return;
     const { booking, room: selectedRoom, note } = bookingAllocationModal;
     const allocationNote = note.trim();
     const bookingItems = getBookingItems(booking);
-    const errors: string[] = [];
-
+    const warnings: string[] = [];
+    let completed = 0;
+    let currentDate = '';
+    bookingAllocationInFlight.current = true;
+    setBookingAllocationProgress({ completed, total: bookingItems.length });
+    try {
     for (const item of bookingItems) {
+      currentDate = normalizeComparableDateValue(item.date) || 'unknown date';
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 45000);
+      try {
       const res = await fetch(`/api/bookings/${item.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -20836,27 +20851,34 @@ function BookingManagement() {
           room_type: selectedRoom.room_type,
           allocation_note: allocationNote || null,
         }),
-        credentials: 'include'
+        credentials: 'include', signal: controller.signal,
       });
       if (!res.ok) {
-        const err = await res.json();
-        errors.push(err.error || `Failed to assign ${getRoomDisplayLabel(selectedRoom, rooms)} to ${item.event_name || 'this request'}.`);
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `Assignment failed (HTTP ${res.status}).`);
       }
+      const result = await res.json().catch(() => ({}));
+      if (result.warning) warnings.push(result.warning);
+      completed += 1;
+      setBookingAllocationProgress({ completed, total: bookingItems.length });
+      } finally { window.clearTimeout(timeout); }
     }
-
-    if (errors.length) {
-      setBookingMessage({ type: 'error', text: errors.join(' ') });
-      return;
-    }
-
     setBookingAllocationModal(null);
     setBookingRoomAssignments(prev => {
       const next = { ...prev };
       delete next[getBookingAssignmentKey(booking)];
       return next;
     });
-    setBookingMessage({ type: 'success', text: `Assigned Room ${getRoomDisplayLabel(selectedRoom, rooms)} to the request.` });
-    await fetchMyBookings();
+    setBookingMessage(warnings.length ? { type: 'error', text: Array.from(new Set(warnings)).join(' ') } : { type: 'success', text: `Assigned Room ${getRoomDisplayLabel(selectedRoom, rooms)} to the request.` });
+    void fetchMyBookings().catch(() => setBookingMessage({ type: 'error', text: 'Assignment was saved, but the list could not be refreshed. Reload the page.' }));
+    } catch (error: any) {
+      const reason = error?.name === 'AbortError' ? 'The server did not respond in time.' : (error?.message || 'Room assignment failed.');
+      setBookingAllocationError(`${reason} ${completed} of ${bookingItems.length} update(s) received a success response. The result for ${currentDate || 'the current item'} may be uncertain; later dates were not attempted. Close and review each date before retrying.`);
+      void fetchMyBookings().catch(console.error);
+    } finally {
+      bookingAllocationInFlight.current = false;
+      setBookingAllocationProgress(null);
+    }
   };
 
   const openAlternativeSuggestionModal = (booking: any) => {
@@ -22028,9 +22050,11 @@ function BookingManagement() {
                   {bookingAllocationModal.booking.event_name || 'Additional room request'} • {getBookingDateLabel(bookingAllocationModal.booking)} • {getBookingTimeLabel(bookingAllocationModal.booking)}
                 </p>
               </div>
-              <button onClick={() => setBookingAllocationModal(null)} className="text-slate-400 hover:text-slate-600"><X size={20} /></button>
+              <button disabled={!!bookingAllocationProgress} onClick={() => setBookingAllocationModal(null)} className="text-slate-400 hover:text-slate-600 disabled:opacity-50"><X size={20} /></button>
             </div>
             <div className="p-6 space-y-5">
+              {bookingAllocationProgress && <p role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-800">Assigning {bookingAllocationProgress.completed} of {bookingAllocationProgress.total} date/room updates. Please wait.</p>}
+              {bookingAllocationError && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{bookingAllocationError}</p>}
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
                 <p className="text-[10px] font-bold uppercase tracking-widest text-amber-700">Assignment Summary</p>
                 <p className="text-sm text-slate-700"><span className="font-bold">Selected room:</span> {getRoomDisplayLabel(bookingAllocationModal.room, rooms)}</p>
@@ -22050,8 +22074,8 @@ function BookingManagement() {
               </div>
             </div>
             <div className="p-6 border-t border-slate-100 flex gap-3">
-              <button onClick={() => setBookingAllocationModal(null)} className="flex-1 py-3 bg-white border border-slate-200 text-slate-600 font-bold rounded-xl">Cancel</button>
-              <button onClick={submitRoomAssignment} className="flex-1 py-3 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800">Confirm Assignment</button>
+              <button disabled={!!bookingAllocationProgress} onClick={() => setBookingAllocationModal(null)} className="flex-1 py-3 bg-white border border-slate-200 text-slate-600 font-bold rounded-xl disabled:opacity-50">{bookingAllocationError ? 'Close and review' : 'Cancel'}</button>
+              <button disabled={!!bookingAllocationProgress || !!bookingAllocationError} onClick={submitRoomAssignment} className="flex-1 py-3 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800 disabled:opacity-50">{bookingAllocationProgress ? 'Assigning…' : 'Confirm Assignment'}</button>
             </div>
           </div>
         </div>

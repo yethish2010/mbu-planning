@@ -11,7 +11,7 @@ import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
 import * as mammoth from "mammoth";
 import { createDatabaseClient, type DatabaseClient, type DatabaseDialect } from "./_db.ts";
-import { assignmentCalendarDate, findNextRecordedWindow, findRecordedFreeSlots, getRecordedBusySlots, isPastCampusWindow } from "./_availability.ts";
+import { allocationDatePredicates, assignmentCalendarDate, findNextRecordedWindow, findRecordedFreeSlots, getRecordedBusySlots, isPastCampusWindow } from "./_availability.ts";
 import { ensureReservationGuard } from "./_reservationGuard.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -3580,6 +3580,13 @@ const createRequesterNotification = async (booking: any, title: string, message:
   await createNotification(null, booking?.faculty_name || null, title, message, null, booking?.requester_user_id || null);
 };
 
+const createRoleNotifications = async (targets: Array<{ role: string; department?: string | null }>, title: string, message: string) => {
+  if (!targets.length) return;
+  await ensureNotificationsTable();
+  const values = targets.flatMap(target => [target.role, null, null, target.department || null, title, message]);
+  await db.prepare(`INSERT INTO notifications (target_role, target_name, target_user_id, target_department, title, message) VALUES ${targets.map(() => '(?, ?, ?, ?, ?, ?)').join(', ')}`).run(...values);
+};
+
 const createBookingActivityLog = async (
   booking: any,
   actor: { name?: string | null; role?: string | null } | null,
@@ -7092,14 +7099,10 @@ const getCompetingOpenBookingRequests = async (booking: any, excludeId?: string 
 
 const notifyBookingAuthorities = async (booking: any, title: string, message: string) => {
   const departmentName = await getBookingDepartmentName(booking);
-  if (departmentName) {
-    await createNotification("HOD", null, title, message, departmentName);
-  }
-  await createNotification("Dean (P&M)", null, title, message);
-  await createNotification("Deputy Dean (P&M)", null, title, message);
-  await createNotification("Administrator", null, title, message);
-  await createNotification("Admin", null, title, message);
-  await createNotification("Master Admin", null, title, message);
+  await createRoleNotifications([
+    ...(departmentName ? [{ role: 'HOD', department: departmentName }] : []),
+    ...['Dean (P&M)', 'Deputy Dean (P&M)', 'Administrator', 'Admin', 'Master Admin'].map(role => ({ role })),
+  ], title, message);
 };
 
 const alertWaitlistedBookingsForFreedSlot = async (releasedBooking: any) => {
@@ -7164,21 +7167,23 @@ const deriveTemporaryAllocationStatus = (date: string, startTime: string, endTim
   return "Completed";
 };
 
-const getLatestDepartmentAllocationForRoom = async (roomId?: string | number | null, referenceDate?: string | null) => {
+const getLatestDepartmentAllocationForRoom = async (roomId?: string | number | null, referenceDate?: any, database: DatabaseClient = db) => {
   if (!roomId) return null;
-  return await db.prepare(`
+  const date = assignmentCalendarDate(referenceDate) || getCurrentIndiaDate();
+  const { start: startCondition, end: endCondition } = allocationDatePredicates(database.dialect);
+  return await database.prepare(`
     SELECT *
     FROM department_allocations
     WHERE room_id = ?
       AND COALESCE(status, 'Active') != 'Released'
-      AND (start_date IS NULL OR start_date = '' OR start_date <= ?)
-      AND (end_date IS NULL OR end_date = '' OR end_date >= ?)
+      AND (${startCondition})
+      AND (${endCondition})
     ORDER BY
       CASE WHEN COALESCE(status, 'Active') = 'Active' THEN 0 ELSE 1 END,
       end_date DESC,
       id DESC
     LIMIT 1
-  `).get(roomId, referenceDate || getCurrentIndiaDate(), referenceDate || getCurrentIndiaDate()) as any;
+  `).get(roomId, date, date) as any;
 };
 
 const refreshTemporaryRoomAllocationStatuses = async () => {
@@ -7245,12 +7250,11 @@ const startTemporaryAllocationStatusScheduler = () => {
   }, 60_000);
 };
 
-const syncTemporaryRoomAllocationForBooking = async (booking: any, actor?: { name?: string | null; role?: string | null } | null) => {
+const syncTemporaryRoomAllocationForBooking = async (booking: any, actor?: { name?: string | null; role?: string | null } | null, database: DatabaseClient = db) => {
   await ensureTemporaryRoomAllocationsTable();
-  await refreshTemporaryRoomAllocationStatuses();
   if (!booking?.id) return;
 
-  const existingAllocation = await db.prepare("SELECT * FROM temporary_room_allocations WHERE booking_id = ?").get(booking.id) as any;
+  const existingAllocation = await database.prepare("SELECT * FROM temporary_room_allocations WHERE booking_id = ?").get(booking.id) as any;
   const shouldHaveAllocation = isAdditionalRoomBooking(booking)
     && booking.status === "Approved"
     && booking.room_id
@@ -7261,7 +7265,7 @@ const syncTemporaryRoomAllocationForBooking = async (booking: any, actor?: { nam
 
   if (!shouldHaveAllocation) {
     if (existingAllocation && existingAllocation.status !== "Revoked") {
-      await db.prepare(`
+      await database.prepare(`
         UPDATE temporary_room_allocations
         SET status = 'Revoked', released_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
         WHERE booking_id = ?
@@ -7270,14 +7274,16 @@ const syncTemporaryRoomAllocationForBooking = async (booking: any, actor?: { nam
     return;
   }
 
-  const originalAllocation = await getLatestDepartmentAllocationForRoom(booking.room_id, booking.date);
-  const nextStatus = deriveTemporaryAllocationStatus(booking.date, booking.start_time, booking.end_time);
+  const bookingDate = assignmentCalendarDate(booking.date);
+  if (!bookingDate) throw new Error('A valid booking date is required for temporary allocation.');
+  const originalAllocation = await getLatestDepartmentAllocationForRoom(booking.room_id, bookingDate, database);
+  const nextStatus = deriveTemporaryAllocationStatus(bookingDate, booking.start_time, booking.end_time);
   const payload = [
     booking.request_group_id ?? null,
     booking.room_id,
     booking.department_id,
     originalAllocation?.department_id ?? null,
-    booking.date,
+    bookingDate,
     booking.start_time,
     booking.end_time,
     booking.purpose || null,
@@ -7290,7 +7296,7 @@ const syncTemporaryRoomAllocationForBooking = async (booking: any, actor?: { nam
   ];
 
   if (existingAllocation) {
-    await db.prepare(`
+    await database.prepare(`
       UPDATE temporary_room_allocations
       SET
         request_group_id = ?,
@@ -7313,7 +7319,7 @@ const syncTemporaryRoomAllocationForBooking = async (booking: any, actor?: { nam
     return;
   }
 
-  await db.prepare(`
+  await database.prepare(`
     INSERT INTO temporary_room_allocations (
       booking_id,
       request_group_id,
@@ -7337,7 +7343,7 @@ const syncTemporaryRoomAllocationForBooking = async (booking: any, actor?: { nam
     booking.room_id,
     booking.department_id,
     originalAllocation?.department_id ?? null,
-    booking.date,
+    bookingDate,
     booking.start_time,
     booking.end_time,
     booking.purpose || null,
@@ -7583,12 +7589,13 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
       }
 
       if (tableName === "bookings") {
-        const bookings = await db.prepare(`
+        const bookingRows = await db.prepare(`
           SELECT bk.*, r.room_number, d.name as department_name
           FROM bookings bk
           LEFT JOIN rooms r ON bk.room_id = r.id
           LEFT JOIN departments d ON bk.department_id = d.id
         `).all();
+        const bookings = (bookingRows as any[]).map(booking => ({ ...booking, date: assignmentCalendarDate(booking.date) || null }));
         const user = (req as any).user;
         if (isDecisionRole(user.role)) return res.json(applyBookingQueryFilters(bookings as any[], req.query));
         if (user.role === "Dean") {
@@ -8656,6 +8663,7 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
       if (!existingItem) {
         return res.status(404).json({ error: `${tableName} record not found.` });
       }
+      if (tableName === "bookings") existingItem.date = assignmentCalendarDate(existingItem.date) || existingItem.date;
       if (tableName === "users") {
         if (!(await canActorManageExistingUser((req as any).user, existingItem))) {
           return res.status(403).json({ error: "You can manage only subordinate users allowed for your account." });
@@ -8912,6 +8920,13 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
           await transactionDb.prepare(`UPDATE ${tableName} SET ${setClause} WHERE ${idField} = ?`).run(...values);
           await syncUserOfficialLink(transactionDb, req.params.id, requestedOfficialId);
         });
+      } else if (tableName === "bookings") {
+        const updatedBooking = { ...existingItem, ...req.body, id: existingItem.id };
+        const actor = { name: (req as any).user?.name || null, role: (req as any).user?.role || null };
+        await db.transaction(async (transactionDb) => {
+          await transactionDb.prepare(`UPDATE ${tableName} SET ${setClause} WHERE ${idField} = ?`).run(...values);
+          await syncTemporaryRoomAllocationForBooking(updatedBooking, actor, transactionDb);
+        });
       } else {
         await db.prepare(`UPDATE ${tableName} SET ${setClause} WHERE ${idField} = ?`).run(...values);
       }
@@ -8919,6 +8934,8 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
         await syncUserSchoolAssignments(req.params.id, userAssignmentPayload);
         await syncUserDepartmentAssignments(req.params.id, userAssignmentPayload);
       }
+      let bookingFollowupWarning = '';
+      try {
       if (tableName === "bookings") {
         const updatedBooking = { ...existingItem, ...req.body, id: existingItem.id };
         const actor = { name: (req as any).user?.name || null, role: (req as any).user?.role || null };
@@ -8967,7 +8984,6 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
             noteText: req.body.allocation_note,
           });
         }
-        await syncTemporaryRoomAllocationForBooking(updatedBooking, actor);
         if (
           existingItem.status === "Approved"
           && ["Rejected", "Postponed"].includes(updatedBooking.status)
@@ -8981,20 +8997,20 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
         const message = `${actor} updated ${existingItem.event_name || "a room request"} to ${req.body.status}.`;
         await createRequesterNotification({ ...existingItem, ...req.body, id: existingItem.id }, title, message);
         if (req.body.status === "HOD Recommended") {
-          await createNotification("Dean (P&M)", null, title, message);
-          await createNotification("Deputy Dean (P&M)", null, title, message);
+          await createRoleNotifications([{ role: 'Dean (P&M)' }, { role: 'Deputy Dean (P&M)' }], title, message);
         }
         if (bookingDeanWorkflowStatuses.includes(req.body.status)) {
-          await createNotification("Dean (P&M)", null, title, message);
-          await createNotification("Deputy Dean (P&M)", null, title, message);
           const departmentName = await getBookingDepartmentName(existingItem);
-          if (departmentName) {
-            await createNotification("HOD", null, title, message, departmentName);
-          }
+          await createRoleNotifications([{ role: 'Dean (P&M)' }, { role: 'Deputy Dean (P&M)' }, ...(departmentName ? [{ role: 'HOD', department: departmentName }] : [])], title, message);
         }
       }
+      } catch (error: any) {
+        if (tableName !== 'bookings') throw error;
+        console.error('Booking update committed but activity or notification follow-up failed:', error);
+        bookingFollowupWarning = 'The booking was saved, but an activity or notification update failed. Check the booking and notify the requester if needed.';
+      }
       bustServerCache(tableName);
-      res.json({ success: true });
+      res.json({ success: true, ...(bookingFollowupWarning ? { warning: bookingFollowupWarning } : {}) });
     } catch (err: any) {
       res.status(400).json({ error: err.message });
     }

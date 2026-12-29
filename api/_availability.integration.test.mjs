@@ -181,8 +181,21 @@ test('availability and booking APIs share recorded room status rules', { timeout
     assert.ok((await ready.json()).some(item => item.id === request.id));
     const hodApprove = await fetch(`${base}/api/bookings/${request.id}`, { method: 'PUT', headers: hodHeaders, body: JSON.stringify({ status: 'Approved' }) });
     assert.equal(hodApprove.status, 403);
+    const faultDb = new Database(dbPath);
+    faultDb.exec("CREATE TRIGGER test_allocation_failure BEFORE INSERT ON temporary_room_allocations BEGIN SELECT RAISE(ABORT, 'test allocation failure'); END");
+    const failedApproval = await decide({ status: 'Approved' });
+    assert.equal(failedApproval.status, 400);
+    assert.equal(faultDb.prepare('SELECT status FROM bookings WHERE id = ?').get(request.id).status, 'Pending');
+    faultDb.exec('DROP TRIGGER test_allocation_failure');
+    faultDb.exec("CREATE TRIGGER test_notification_failure BEFORE INSERT ON notifications BEGIN SELECT RAISE(ABORT, 'test notification failure'); END");
+    faultDb.close();
     const approve = await decide({ status: 'Approved' });
     assert.equal(approve.status, 200, await approve.clone().text());
+    assert.match((await approve.json()).warning, /booking was saved/i);
+    const confirmDb = new Database(dbPath, { readonly: true });
+    assert.deepEqual(confirmDb.prepare('SELECT status FROM bookings WHERE id = ?').get(request.id), { status: 'Approved' });
+    assert.equal(confirmDb.prepare('SELECT approved_date FROM temporary_room_allocations WHERE booking_id = ?').get(request.id).approved_date, date);
+    confirmDb.close();
   } finally {
     child.kill();
     await new Promise(resolve => child.exitCode != null ? resolve() : child.once('exit', resolve));

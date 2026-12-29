@@ -13,6 +13,10 @@ export const assignmentCalendarDate = (value: unknown) => {
   return match?.[1] || '';
 };
 
+export const allocationDatePredicates = (dialect: 'postgres' | 'sqlite') => dialect === 'postgres'
+  ? { start: 'start_date IS NULL OR start_date <= ?', end: 'end_date IS NULL OR end_date >= ?' }
+  : { start: "start_date IS NULL OR start_date = '' OR start_date <= ?", end: "end_date IS NULL OR end_date = '' OR end_date >= ?" };
+
 export const getRecordedBusySlots = (rangeStart: string, rangeEnd: string, intervals: Array<{ start_time?: string | null; end_time?: string | null; type: string }>) => {
   const parse = (value?: string | null) => {
     const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value || '');
