@@ -80,6 +80,12 @@ test('availability and booking APIs share recorded room status rules', { timeout
     assert.equal(login.status, 200);
     const { token } = await login.json();
     const headers = { Authorization: `Bearer ${token}` };
+    const listedRooms = await (await fetch(`${base}/api/rooms`, { headers })).json();
+    const editedRoom = { ...listedRooms.find(room => room.id === 1), room_name: 'Updated seminar room', room_aliases: 'S-UPDATED', room_layout: 'Normal', usage_category: 'Academic', is_bookable: 1 };
+    const roomUpdate = await fetch(`${base}/api/rooms/1`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(editedRoom) });
+    assert.equal(roomUpdate.status, 200, await roomUpdate.text());
+    const updatedRooms = await (await fetch(`${base}/api/rooms`, { headers })).json();
+    assert.equal(updatedRooms.find(room => room.id === 1).room_name, 'Updated seminar room');
     const response = await fetch(`${base}/api/live-availability?date=${date}&startTime=09:00&endTime=10:00&slotRangeStart=08:00&slotRangeEnd=12:00`, { headers });
     assert.equal(response.status, 200);
     const snapshot = await response.json();

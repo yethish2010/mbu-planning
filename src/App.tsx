@@ -18,6 +18,7 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import * as XLSX from 'xlsx';
 import { loadIndependentLookups } from './lookup-loading';
+import { withCurrentRoomType } from './room-edit-options';
 
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, 
@@ -7939,6 +7940,7 @@ function GenericCRUD({
   serverQueryParams,
   isActive = true,
   beforeFormOpen,
+  getEditDisabledReason,
   templateConfig: templateConfigOverride,
   initialFormData = {},
   allowReset = true,
@@ -7967,6 +7969,7 @@ function GenericCRUD({
   serverQueryParams?: Record<string, string>,
   isActive?: boolean,
   beforeFormOpen?: () => Promise<void> | void,
+  getEditDisabledReason?: (item: any) => string | undefined,
   templateConfig?: { headers?: string[]; exampleRows?: Record<string, any>[]; instructions?: string[] },
   initialFormData?: Record<string, any>,
   allowReset?: boolean,
@@ -8660,6 +8663,9 @@ function GenericCRUD({
                 <td className="px-6 py-4 text-right space-x-2">
                   {rowActions ? rowActions(item) : null}
                   <button
+                    disabled={Boolean(getEditDisabledReason?.(item))}
+                    title={getEditDisabledReason?.(item) || `Edit ${type}`}
+                    aria-label={getEditDisabledReason?.(item) || `Edit ${type}`}
                     onClick={() => {
                       void (async () => {
                         await beforeFormOpen?.();
@@ -8668,7 +8674,7 @@ function GenericCRUD({
                         setIsModalOpen(true);
                       })();
                     }}
-                    className="p-2 text-slate-400 hover:text-emerald-600 transition-colors"
+                    className="p-2 text-slate-400 hover:text-emerald-600 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Edit2 size={16} />
                   </button>
@@ -12061,7 +12067,7 @@ function RoomManagement() {
     Object.entries(roomFilters).filter(([, value]) => !!value)
   ) as Record<string, string>;
   const roomFilterControls = (<>
-    {locationLoading && <p role="status" className="text-sm text-slate-600">Loading campus, building, block and floor options…</p>}
+    {locationLoading && <p role="status" className="text-sm text-slate-600">Loading campus, building, block and floor options. Room editing will be available when loading finishes.</p>}
     {locationErrors.length > 0 && <p role="alert" className="text-sm text-rose-700">Could not load {locationErrors.join(', ')}. Existing room records have not been changed. <button type="button" className="font-bold underline" onClick={() => void loadRoomLocations()}>Retry location options</button></p>}
     {!locationLoading && locationErrors.length === 0 && <button type="button" className="text-sm font-semibold text-slate-600 underline" onClick={() => { invalidateSharedLookupCache(['/api/campuses', '/api/buildings', '/api/blocks', '/api/floors']); void loadRoomLocations(); }}>Refresh location options</button>}
     <div className={cn('grid grid-cols-1 gap-3 items-end', showRoomBlockFilter ? 'md:grid-cols-5' : 'md:grid-cols-4')}>
@@ -12404,7 +12410,10 @@ function RoomManagement() {
       formLabel: (formData: any) =>
         HIERARCHY_CHILD_ROOM_LAYOUTS.includes(normalizeRoomLayoutValue(formData.room_layout)) ? 'Sub Room Type' : 'Room Type',
       type: 'select',
-      options: roomTypeOptions,
+      options: (formData: any) => {
+        const currentType = normalizeRoomTypeValue(formData.room_type);
+        return withCurrentRoomType(roomTypeOptions, currentType);
+      },
       onChange: (nextData: any, value: string) => {
         const allowedCategories = getUsageCategoryOptions(value);
         const defaultCategory = allowedCategories.includes(nextData.usage_category)
@@ -13823,6 +13832,13 @@ function RoomManagement() {
       serverSortKey="room_number"
       serverQueryParams={roomServerQueryParams}
       prepareFormData={prepareFormData}
+      getEditDisabledReason={(item: any) => {
+        if (locationLoading) return 'Room locations are still loading. Please wait before editing.';
+        if (locationErrors.length) return 'Room locations could not be loaded. Retry location options before editing.';
+        const { floor, block, building } = getRoomLocation(item);
+        if (!floor || !block || !building) return 'This room has an incomplete location. Restore its floor, block and building records before editing.';
+        return undefined;
+      }}
       onDataChanged={refreshRooms}
       dataSorter={(left, right) => compareRoomsByNaturalOrder(left, right, rooms)}
       filterControls={roomFilterControls}
