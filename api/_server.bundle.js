@@ -1,4 +1,4 @@
-// api/_server.ts
+// tmp/staged-live/api/_server.ts
 import express from "express";
 import fs2 from "fs";
 import path2, { dirname } from "path";
@@ -12,7 +12,7 @@ import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
 import * as mammoth from "mammoth";
 
-// api/_db.ts
+// tmp/staged-live/api/_db.ts
 import fs from "fs";
 import path from "path";
 import { Pool } from "pg";
@@ -167,7 +167,7 @@ var createDatabaseClient = async (options) => {
   return createPostgresAdapter(() => pool);
 };
 
-// api/_availability.ts
+// tmp/staged-live/api/_availability.ts
 var isPastCampusWindow = (date, time, now) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time || "")) return true;
   return date < now.date || date === now.date && time.slice(0, 5) < now.time;
@@ -245,7 +245,7 @@ var findNextRecordedWindow = (startTime, endTime, intervals) => {
   return `${String(Math.floor(candidate / 60)).padStart(2, "0")}:${String(candidate % 60).padStart(2, "0")}`;
 };
 
-// api/_reservationGuard.ts
+// tmp/staged-live/api/_reservationGuard.ts
 var sqliteReservationGuardSql = `
   CREATE INDEX IF NOT EXISTS idx_booking_reservation_guard ON bookings (room_id, date, status, start_time, end_time);
   CREATE INDEX IF NOT EXISTS idx_temporary_reservation_guard ON temporary_room_allocations (room_id, approved_date, status, start_time, end_time);
@@ -334,7 +334,7 @@ var ensureReservationGuard = async (db2) => {
   });
 };
 
-// api/_server.ts
+// tmp/staged-live/api/_server.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = dirname(__filename);
 var projectRoot = path2.resolve(__dirname, "..");
@@ -1968,6 +1968,7 @@ var normalizeRoomTypeValue = (value) => {
   if (["tutorial", "tutorial room"].includes(normalized)) return "Tutorial Room";
   if (["mini auditorium", "mini auditoriums", "mini-auditorium", "mini-auditoriums"].includes(normalized)) return "Mini Auditorium";
   if (["auditorium", "auditoriums"].includes(normalized)) return "Auditorium";
+  if (["seminar hall", "seminar halls"].includes(normalized)) return "Seminar Hall";
   if (["exam hall", "examination hall"].includes(normalized)) return "Exam Hall";
   if (["placement assessment hall", "placement assessment", "placement hall", "assessment hall", "placement test hall", "placement exam hall"].includes(normalized)) return "Placement Assessment Hall";
   if (["multipurpose room", "multi purpose room", "multi-purpose room", "multipurpose hall", "multi purpose hall", "multi-purpose hall"].includes(normalized)) return "Multipurpose Room";
@@ -5635,6 +5636,7 @@ var getSharedAvailabilitySnapshot = async ({
   markRecommendedStatus = false,
   visibilityScope = "bookable",
   allowedRoomIds = null,
+  restrictedLiveView = false,
   slotRangeStart = "08:00",
   slotRangeEnd = "17:00"
 }) => {
@@ -5757,6 +5759,7 @@ var getSharedAvailabilitySnapshot = async ({
   const roomCandidates = roomsRaw.filter((room) => {
     const roomKey = room.id?.toString() || "";
     if (allowedRoomIds && !allowedRoomIds.has(roomKey)) return false;
+    if (restrictedLiveView && !["Seminar Hall", "Auditorium", "Mini Auditorium"].includes(normalizeRoomTypeValue(room.room_type))) return false;
     const bookable = isBookableAvailabilityRoom(room) && room.building_booking_policy !== "inventory_only" && !chancellorBuildingIds.has(String(room.building_id));
     const visible = visibilityScope === "live" ? room.building_booking_policy === "inventory_only" || isLiveAvailabilityVisibleRoom(room) : bookable;
     if (!visible && !(includeMaintenanceRooms && room.status === "Maintenance" && visibilityScope === "live" && isLiveAvailabilityVisibleRoom(room))) return false;
@@ -5982,7 +5985,8 @@ var getSharedAvailabilitySnapshot = async ({
       _sourceRoom: room
     };
   });
-  const recommendedRooms = roomRows.filter((room) => room.availableForBooking).sort((left, right) => right.recommendationScore - left.recommendationScore).slice(0, 3).map((room, index) => ({
+  const visibleRoomRows = restrictedLiveView ? roomRows.filter((room) => room.availableForBooking) : roomRows;
+  const recommendedRooms = visibleRoomRows.filter((room) => room.availableForBooking).sort((left, right) => right.recommendationScore - left.recommendationScore).slice(0, 3).map((room, index) => ({
     ...room,
     status: "Best Suitable",
     availableForBooking: true,
@@ -5995,7 +5999,7 @@ var getSharedAvailabilitySnapshot = async ({
     currentUsage: `Recommendation rank #${index + 1}`
   }));
   const recommendedRoomIds = new Set(recommendedRooms.map((room) => room.id?.toString()));
-  const statusAdjustedRooms = roomRows.map((room) => {
+  const statusAdjustedRooms = visibleRoomRows.map((room) => {
     if (!markRecommendedStatus || !recommendedRoomIds.has(room.id?.toString())) return room;
     const recommendedRoom = recommendedRooms.find((item) => idsEqual(item.id, room.id));
     return recommendedRoom ? { ...room, ...recommendedRoom } : room;
@@ -6019,11 +6023,11 @@ var getSharedAvailabilitySnapshot = async ({
   });
   return {
     summary: {
-      inventoryRooms: inventoryRoomCount,
-      hierarchyLinkedRooms: hierarchyLinkedRoomCount,
-      operationalRooms: operationalRoomCount,
-      hierarchyExcludedRooms: hierarchyExcludedRoomCount,
-      supportRoomsExcluded,
+      inventoryRooms: restrictedLiveView ? sortedRooms.length : inventoryRoomCount,
+      hierarchyLinkedRooms: restrictedLiveView ? sortedRooms.length : hierarchyLinkedRoomCount,
+      operationalRooms: restrictedLiveView ? sortedRooms.length : operationalRoomCount,
+      hierarchyExcludedRooms: restrictedLiveView ? 0 : hierarchyExcludedRoomCount,
+      supportRoomsExcluded: restrictedLiveView ? 0 : supportRoomsExcluded,
       totalRooms: sortedRooms.length,
       available: sortedRooms.filter((room) => room.status === "Available").length,
       occupied: sortedRooms.filter((room) => room.status === "Occupied").length,
@@ -9566,7 +9570,7 @@ app.get("/api/rooms/vacant", authenticate, async (req, res) => {
   const busyTemporaryRoomIds = new Set(busyTemporaryAllocations.map((item) => item.room_id?.toString()).filter(Boolean));
   res.json(vacantRooms.filter((room) => !busyTemporaryRoomIds.has(room?.id?.toString?.() || "")));
 });
-app.get("/api/live-availability", authenticate, async (req, res) => {
+app.get(["/api/live-availability", "/api/live-availability/view"], authenticate, async (req, res) => {
   const date = normalizeIsoDate(req.query.date);
   const startTime = req.query.startTime?.toString().trim() || "";
   const endTime = req.query.endTime?.toString().trim() || "";
@@ -9602,6 +9606,7 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
     return res.status(400).json({ error: "Minimum capacity must be a valid non-negative number." });
   }
   try {
+    const restrictedLiveView = req.path === "/api/live-availability/view" && !["Dean (P&M)", "Deputy Dean (P&M)"].includes(normalizeRoleLabel(req.user?.role));
     const scopedRoomIds = await getScopedMappedRoomIdsForUser(req.user);
     const snapshot = await getSharedAvailabilitySnapshot({
       date,
@@ -9619,6 +9624,7 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
       markRecommendedStatus: true,
       visibilityScope: "live",
       allowedRoomIds: scopedRoomIds,
+      restrictedLiveView,
       slotRangeStart,
       slotRangeEnd
     });

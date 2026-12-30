@@ -224,6 +224,49 @@ test('availability and booking APIs share recorded room status rules', { timeout
     const miniRequest = await fetch(`${base}/api/bookings`, { method: 'POST', headers: hodHeaders, body: JSON.stringify({ request_id: 'HOD-MINI', event_name: 'Mini auditorium event', department_id: 1, request_type: 'Additional Room', room_type: 'Mini Auditorium', date, start_time: '13:00', end_time: '14:00', status: 'Pending', purpose_type: 'Non-Academic' }) });
     assert.equal(miniRequest.status, 200, await miniRequest.clone().text());
     assert.equal((await miniRequest.json()).room_type, 'Mini Auditorium');
+    const viewDb = new Database(dbPath);
+    viewDb.exec(`
+      INSERT INTO users (full_name, employee_id, role, email, password) SELECT 'Planning Dean', 'PD1', 'Dean (P&M)', 'planning@example.test', password FROM users WHERE email = 'admin@smartcampus.ai';
+      INSERT INTO users (full_name, employee_id, role, email, password, school) SELECT 'School Dean', 'SD1', 'Dean', 'dean@example.test', password, 'Test School' FROM users WHERE email = 'admin@smartcampus.ai';
+      INSERT INTO rooms (id, room_id, room_number, floor_id, room_type, capacity, status) VALUES
+        (30, 'R30', 'Test Classroom', 1, 'Classroom', 80, 'Available'),
+        (31, 'R31', 'Test Smart Classroom', 1, 'Smart Classroom', 80, 'Available'),
+        (32, 'R32', 'Test Seminar', 1, 'Seminar Hall', 80, 'Available'),
+        (33, 'R33', 'Test Auditorium', 1, 'Auditorium', 80, 'Available'),
+        (34, 'R34', 'Test Mini Auditorium', 1, 'Mini Auditorium', 80, 'Available'),
+        (35, 'R35', 'Test Booked Hall', 1, 'Seminar Hall', 80, 'Available');
+      INSERT INTO department_allocations (school_id, department_id, room_id) VALUES
+        (1, 1, 30), (1, 1, 31), (1, 1, 32), (1, 1, 33), (1, 1, 34), (1, 1, 35);
+      INSERT INTO bookings (request_id, faculty_name, department_id, event_name, room_id, room_type, date, start_time, end_time, status)
+        VALUES ('VIEW-BOOKED', 'Test', 1, 'Occupied hall', 35, 'Seminar Hall', '${date}', '15:00', '16:00', 'Approved');
+    `);
+    viewDb.close();
+    const viewQuery = `date=${date}&startTime=15:00&endTime=16:00`;
+    const getView = async (auth, suffix = '') => {
+      const response = await fetch(`${base}/api/live-availability/view?${viewQuery}${suffix}`, { headers: auth });
+      assert.equal(response.status, 200, await response.clone().text());
+      return response.json();
+    };
+    const adminView = await getView(headers);
+    for (const id of [32, 33, 34]) assert.ok(adminView.rooms.some(room => room.id === id));
+    for (const id of [30, 31, 35]) assert.ok(!adminView.rooms.some(room => room.id === id));
+    assert.ok(adminView.rooms.every(room => room.availableForBooking && ['Seminar Hall', 'Auditorium', 'Mini Auditorium'].includes(room.roomType)));
+    assert.equal(adminView.summary.totalRooms, adminView.rooms.length);
+    assert.equal(adminView.summary.available + adminView.summary.bestSuitable, adminView.rooms.length);
+    assert.ok(adminView.recommendedRooms.every(room => adminView.rooms.some(item => item.id === room.id)));
+    assert.equal((await getView(headers, '&roomType=Classroom')).rooms.length, 0);
+    for (const roleHeaders of [await signIn('planning@example.test'), deputyHeaders]) {
+      const unrestricted = await getView(roleHeaders);
+      for (const id of [30, 31, 32, 33, 34, 35]) assert.ok(unrestricted.rooms.some(room => room.id === id));
+    }
+    for (const roleHeaders of [hodHeaders, await signIn('dean@example.test')]) {
+      const scoped = await getView(roleHeaders);
+      for (const id of [32, 33, 34]) assert.ok(scoped.rooms.some(room => room.id === id));
+      for (const id of [30, 31, 35]) assert.ok(!scoped.rooms.some(room => room.id === id));
+      assert.ok(scoped.rooms.every(room => room.availableForBooking && ['Seminar Hall', 'Auditorium', 'Mini Auditorium'].includes(room.roomType)));
+    }
+    const bookingCheck = await (await fetch(`${base}/api/live-availability?${viewQuery}`, { headers })).json();
+    assert.ok(bookingCheck.rooms.some(room => room.id === 30));
   } finally {
     child.kill();
     await new Promise(resolve => child.exitCode != null ? resolve() : child.once('exit', resolve));

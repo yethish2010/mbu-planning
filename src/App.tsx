@@ -22622,6 +22622,7 @@ function LiveRoomAvailability() {
   const location = useLocation();
   const navigate = useNavigate();
   const isVacantRoomsView = location.pathname === '/vacant-rooms';
+  const restrictedLiveView = !isVacantRoomsView && !['Dean (P&M)', 'Deputy Dean (P&M)'].includes(canonicalizeRoleLabel(user?.role));
   const initialLoadRef = useRef(false);
   const loadedAvailabilityPathRef = useRef<string | null>(null);
   const [campuses, setCampuses] = useState<any[]>([]);
@@ -22850,7 +22851,8 @@ function LiveRoomAvailability() {
       if (activeFilters.minCapacity) params.set('minCapacity', activeFilters.minCapacity);
       if (activeFilters.equipment) params.set('equipment', activeFilters.equipment);
       if (isVacantRoomsView) params.set('availableOnly', '1');
-      const data = await apiJson(`/api/live-availability?${params.toString()}`);
+      const endpoint = isVacantRoomsView ? '/api/live-availability' : '/api/live-availability/view';
+      const data = await apiJson(`${endpoint}?${params.toString()}`);
       if (requestId !== availabilityRequestId.current) return;
       setResults({
         summary: data.summary || results.summary,
@@ -23077,7 +23079,7 @@ function LiveRoomAvailability() {
     }
   };
 
-  const roomTypeOptions = ['Classroom', 'Lab', 'Seminar Hall', 'Auditorium', 'Mini Auditorium', 'Meeting Room', 'Other'];
+  const roomTypeOptions = restrictedLiveView ? ['Seminar Hall', 'Auditorium', 'Mini Auditorium'] : ['Classroom', 'Lab', 'Seminar Hall', 'Auditorium', 'Mini Auditorium', 'Meeting Room', 'Other'];
   const liveAvailabilitySummaryCards = [
     {
       label: 'Total Inventory',
@@ -23143,7 +23145,9 @@ function LiveRoomAvailability() {
       helper: 'Operational non-bookable rooms only',
     },
   ];
-  const visibleLiveAvailabilitySummaryCards = isExecutiveMonitoringRole
+  const visibleLiveAvailabilitySummaryCards = restrictedLiveView
+    ? liveAvailabilitySummaryCards.filter(card => card.label === 'Available In Window' || (!isExecutiveMonitoringRole && card.label === 'Recommended'))
+    : isExecutiveMonitoringRole
     ? liveAvailabilitySummaryCards.filter(card => card.label !== 'Recommended')
     : liveAvailabilitySummaryCards;
   const clearLiveAvailabilityStatusDrilldown = () => {
@@ -23510,7 +23514,7 @@ function LiveRoomAvailability() {
         <div className="flex items-center justify-between mb-5">
           <div>
             <h3 className="text-xl font-bold text-slate-800">{isVacantRoomsView ? 'Vacant Rooms by Building, Block and Floor' : 'Live Availability Map'}</h3>
-            <p className="text-sm text-slate-500 mt-1">{isVacantRoomsView ? 'Bookable rooms without a recorded conflict are shown. Support-only spaces are excluded.' : 'Room statuses use recorded information. Support-only spaces are normally excluded, except in inventory-only buildings.'}</p>
+            <p className="text-sm text-slate-500 mt-1">{isVacantRoomsView ? 'Bookable rooms without a recorded conflict are shown. Support-only spaces are excluded.' : restrictedLiveView ? 'Available seminar halls, auditoriums and mini auditoriums are shown for the selected time.' : 'Room statuses use recorded information. Support-only spaces are normally excluded, except in inventory-only buildings.'}</p>
           </div>
           <div className="text-xs font-bold uppercase tracking-[0.2em] text-slate-400">{roomDrilldownMatchedRooms.length} rooms</div>
         </div>

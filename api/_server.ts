@@ -1783,6 +1783,7 @@ const normalizeRoomTypeValue = (value: any) => {
   if (["tutorial", "tutorial room"].includes(normalized)) return "Tutorial Room";
   if (["mini auditorium", "mini auditoriums", "mini-auditorium", "mini-auditoriums"].includes(normalized)) return "Mini Auditorium";
   if (["auditorium", "auditoriums"].includes(normalized)) return "Auditorium";
+  if (["seminar hall", "seminar halls"].includes(normalized)) return "Seminar Hall";
   if (["exam hall", "examination hall"].includes(normalized)) return "Exam Hall";
   if (["placement assessment hall", "placement assessment", "placement hall", "assessment hall", "placement test hall", "placement exam hall"].includes(normalized)) return "Placement Assessment Hall";
   if (["multipurpose room", "multi purpose room", "multi-purpose room", "multipurpose hall", "multi purpose hall", "multi-purpose hall"].includes(normalized)) return "Multipurpose Room";
@@ -6318,6 +6319,7 @@ const getSharedAvailabilitySnapshot = async ({
   markRecommendedStatus = false,
   visibilityScope = "bookable",
   allowedRoomIds = null,
+  restrictedLiveView = false,
   slotRangeStart = "08:00",
   slotRangeEnd = "17:00",
 }: {
@@ -6336,6 +6338,7 @@ const getSharedAvailabilitySnapshot = async ({
   markRecommendedStatus?: boolean;
   visibilityScope?: "bookable" | "live";
   allowedRoomIds?: Set<string> | null;
+  restrictedLiveView?: boolean;
   slotRangeStart?: string;
   slotRangeEnd?: string;
 }) => {
@@ -6464,6 +6467,7 @@ const getSharedAvailabilitySnapshot = async ({
   const roomCandidates = roomsRaw.filter((room: any) => {
     const roomKey = room.id?.toString() || "";
     if (allowedRoomIds && !allowedRoomIds.has(roomKey)) return false;
+    if (restrictedLiveView && !["Seminar Hall", "Auditorium", "Mini Auditorium"].includes(normalizeRoomTypeValue(room.room_type))) return false;
     const bookable = isBookableAvailabilityRoom(room) && room.building_booking_policy !== 'inventory_only' && !chancellorBuildingIds.has(String(room.building_id));
     const visible = visibilityScope === "live" ? room.building_booking_policy === 'inventory_only' || isLiveAvailabilityVisibleRoom(room) : bookable;
     if (!visible && !(includeMaintenanceRooms && room.status === "Maintenance" && visibilityScope === "live" && isLiveAvailabilityVisibleRoom(room))) return false;
@@ -6727,7 +6731,8 @@ const getSharedAvailabilitySnapshot = async ({
     };
   });
 
-  const recommendedRooms = roomRows
+  const visibleRoomRows = restrictedLiveView ? roomRows.filter((room: any) => room.availableForBooking) : roomRows;
+  const recommendedRooms = visibleRoomRows
     .filter((room: any) => room.availableForBooking)
     .sort((left: any, right: any) => right.recommendationScore - left.recommendationScore)
     .slice(0, 3)
@@ -6747,7 +6752,7 @@ const getSharedAvailabilitySnapshot = async ({
     }));
 
   const recommendedRoomIds = new Set(recommendedRooms.map((room: any) => room.id?.toString()));
-  const statusAdjustedRooms = roomRows.map((room: any) => {
+  const statusAdjustedRooms = visibleRoomRows.map((room: any) => {
     if (!markRecommendedStatus || !recommendedRoomIds.has(room.id?.toString())) return room;
     const recommendedRoom = recommendedRooms.find((item: any) => idsEqual(item.id, room.id));
     return recommendedRoom ? { ...room, ...recommendedRoom } : room;
@@ -6773,11 +6778,11 @@ const getSharedAvailabilitySnapshot = async ({
 
   return {
     summary: {
-      inventoryRooms: inventoryRoomCount,
-      hierarchyLinkedRooms: hierarchyLinkedRoomCount,
-      operationalRooms: operationalRoomCount,
-      hierarchyExcludedRooms: hierarchyExcludedRoomCount,
-      supportRoomsExcluded,
+      inventoryRooms: restrictedLiveView ? sortedRooms.length : inventoryRoomCount,
+      hierarchyLinkedRooms: restrictedLiveView ? sortedRooms.length : hierarchyLinkedRoomCount,
+      operationalRooms: restrictedLiveView ? sortedRooms.length : operationalRoomCount,
+      hierarchyExcludedRooms: restrictedLiveView ? 0 : hierarchyExcludedRoomCount,
+      supportRoomsExcluded: restrictedLiveView ? 0 : supportRoomsExcluded,
       totalRooms: sortedRooms.length,
       available: sortedRooms.filter((room: any) => room.status === "Available").length,
       occupied: sortedRooms.filter((room: any) => room.status === "Occupied").length,
@@ -10691,7 +10696,7 @@ app.get("/api/rooms/vacant", authenticate, async (req, res) => {
     res.json(vacantRooms.filter((room: any) => !busyTemporaryRoomIds.has(room?.id?.toString?.() || "")));
   });
 
-app.get("/api/live-availability", authenticate, async (req, res) => {
+app.get(["/api/live-availability", "/api/live-availability/view"], authenticate, async (req, res) => {
   const date = normalizeIsoDate(req.query.date as string);
   const startTime = req.query.startTime?.toString().trim() || "";
   const endTime = req.query.endTime?.toString().trim() || "";
@@ -10734,6 +10739,8 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
   }
 
   try {
+    const restrictedLiveView = req.path === "/api/live-availability/view"
+      && !["Dean (P&M)", "Deputy Dean (P&M)"].includes(normalizeRoleLabel((req as any).user?.role));
     const scopedRoomIds = await getScopedMappedRoomIdsForUser((req as any).user);
     const snapshot = await getSharedAvailabilitySnapshot({
       date,
@@ -10751,6 +10758,7 @@ app.get("/api/live-availability", authenticate, async (req, res) => {
       markRecommendedStatus: true,
       visibilityScope: "live",
       allowedRoomIds: scopedRoomIds,
+      restrictedLiveView,
       slotRangeStart,
       slotRangeEnd,
     });

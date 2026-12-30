@@ -43,6 +43,7 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
       INSERT INTO schools (id,school_id,name) VALUES (1,'S1','Test School');
       INSERT INTO departments (id,department_id,name,school_id) VALUES (1,'D1','Test Department',1);
       INSERT INTO users (full_name,employee_id,role,email,password,school,department) SELECT 'Test HOD','HOD1','HOD','hod-test@example.test',password,'Test School','Test Department' FROM users WHERE email='admin@smartcampus.ai';
+      INSERT INTO users (full_name,employee_id,role,email,password) SELECT 'Test Planning Dean','PD1','Dean (P&M)','planning-test@example.test',password FROM users WHERE email='admin@smartcampus.ai';
       INSERT INTO personnel_designations (id,designation_name,status) VALUES (100,'Chancellor','Active');
       INSERT INTO officials (id,official_code,full_name,status) VALUES (100,'CH1','Test Chancellor','Active');
       INSERT INTO official_responsibility_assignments (official_id,designation_id,assignment_kind,scope_type,status) VALUES (100,100,'Leadership','University','Active');
@@ -101,6 +102,15 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     await evaluate("(() => { const s=[...document.querySelectorAll('[role=dialog] select')].find(s=>[...s.options].some(o=>o.textContent.includes('exclusively for Chancellor'))); s.value='1'; s.dispatchEvent(new Event('change',{bubbles:true})); })()");
     await evaluate("document.querySelector('[role=dialog] form').requestSubmit()");
     await waitFor("!document.querySelector('[role=dialog]')");
+    await navigate('/live-availability'); await waitFor("document.body.innerText.includes('Room GEN-ROOM')");
+    assert.equal(await evaluate("document.body.innerText.includes('Room LIB-HALL')"), false);
+    assert.equal(await evaluate("document.body.innerText.includes('Room CH-ROOM')"), false);
+    const liveTypeSelect = "[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Room Type').parentElement.querySelector('select')";
+    assert.deepEqual(await evaluate(`[...${liveTypeSelect}.options].map(option => option.value)`), ['', 'Seminar Hall', 'Auditorium', 'Mini Auditorium']);
+    await clickText('Logout'); await waitFor("!!document.querySelector('input[type=email]')");
+    await evaluate("document.querySelector('input[type=email]').focus()"); await cdp('Input.insertText', { text: 'planning-test@example.test' });
+    await evaluate("document.querySelector('input[type=password]').focus()"); await cdp('Input.insertText', { text: 'admin123' });
+    await clickText('Login'); await waitFor("location.pathname === '/' && document.body.innerText.includes('Dashboard')");
     await navigate('/live-availability'); await waitFor("document.body.innerText.includes('Room LIB-HALL')");
     assert.match(await evaluate('document.body.innerText'), /Inventory \/ shared-use building — not bookable/);
     assert.match(await evaluate('document.body.innerText'), /Exclusively assigned to the Chancellor — not bookable/);
