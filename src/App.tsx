@@ -5694,18 +5694,14 @@ export default function App() {
           <Route path="/live-availability" element={
             <ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Dean', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator', 'Faculty', 'Event Coordinator', 'Infrastructure Manager', 'Vice Chancellor', 'Pro-Chancellor', 'Registrar']}>
               <Layout title="Live Room Availability">
-                <DependencyGuard dependencies={[{ table: 'rooms', label: 'Rooms' }]}>
-                  <LiveRoomAvailability />
-                </DependencyGuard>
+                <LiveRoomAvailability />
               </Layout>
             </ProtectedRoute>
           } />
           <Route path="/vacant-rooms" element={
             <ProtectedRoute roles={['Administrator', 'Admin', 'Master Admin', 'Dean', 'Dean (P&M)', 'Deputy Dean (P&M)', 'HOD', 'Timetable Coordinator', 'Faculty', 'Event Coordinator', 'Infrastructure Manager', 'Vice Chancellor', 'Pro-Chancellor', 'Registrar']}>
               <Layout title="Vacant Rooms">
-                <DependencyGuard dependencies={[{ table: 'rooms', label: 'Rooms' }]}>
-                  <LiveRoomAvailability />
-                </DependencyGuard>
+                <LiveRoomAvailability />
               </Layout>
             </ProtectedRoute>
           } />
@@ -22655,7 +22651,6 @@ function LiveRoomAvailability() {
   const [buildings, setBuildings] = useState<any[]>([]);
   const [blocks, setBlocks] = useState<any[]>([]);
   const [floors, setFloors] = useState<any[]>([]);
-  const [rooms, setRooms] = useState<any[]>([]);
   const [schools, setSchools] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [academicCalendars, setAcademicCalendars] = useState<any[]>([]);
@@ -22801,7 +22796,7 @@ function LiveRoomAvailability() {
       setAvailabilityLookupErrors([]);
       const setters: Record<string, (items: any[]) => void> = {
         '/api/campuses': setCampuses, '/api/buildings': setBuildings, '/api/blocks': setBlocks,
-        '/api/floors': setFloors, '/api/rooms': setRooms, '/api/schools': setSchools,
+        '/api/floors': setFloors, '/api/schools': setSchools,
         '/api/departments': setDepartments, '/api/academic_calendars': setAcademicCalendars,
         '/api/timing_profiles': setTimingProfiles, '/api/equipment': setEquipment,
       };
@@ -22811,8 +22806,7 @@ function LiveRoomAvailability() {
       if (!active) return;
       setAvailabilityLookupErrors(results.filter(result => result.error).map(result => result.path.replace('/api/', '')));
       setLoadingLookups(false);
-      const roomData = results.find(result => result.path === '/api/rooms')?.value;
-      void trackModuleLoadMetric('LiveRoomAvailability', 'lookup-load', performance.now() - startedAt, roomData?.length || 0);
+      void trackModuleLoadMetric('LiveRoomAvailability', 'lookup-load', performance.now() - startedAt, 0);
     };
 
     void loadLookups();

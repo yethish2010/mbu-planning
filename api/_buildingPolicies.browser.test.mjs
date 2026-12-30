@@ -44,6 +44,7 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
       INSERT INTO departments (id,department_id,name,school_id) VALUES (1,'D1','Test Department',1);
       INSERT INTO users (full_name,employee_id,role,email,password,school,department) SELECT 'Test HOD','HOD1','HOD','hod-test@example.test',password,'Test School','Test Department' FROM users WHERE email='admin@smartcampus.ai';
       INSERT INTO users (full_name,employee_id,role,email,password) SELECT 'Test Planning Dean','PD1','Dean (P&M)','planning-test@example.test',password FROM users WHERE email='admin@smartcampus.ai';
+      INSERT INTO department_allocations (school_id,department_id,room_id) VALUES (1,1,4);
       INSERT INTO personnel_designations (id,designation_name,status) VALUES (100,'Chancellor','Active');
       INSERT INTO officials (id,official_code,full_name,status) VALUES (100,'CH1','Test Chancellor','Active');
       INSERT INTO official_responsibility_assignments (official_id,designation_id,assignment_kind,scope_type,status) VALUES (100,100,'Leadership','University','Active');
@@ -51,7 +52,9 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
       INSERT INTO bookings (request_id,faculty_name,department_id,event_name,room_id,room_type,date,start_time,end_time,status) VALUES ('BOOK1','Test',1,'Test Booking',4,'Seminar Hall','2035-01-01','09:00','10:00','Approved');
     `); db.close();
     const frontend = express();
+    let failRoomList = false;
     frontend.use('/api', (req, res) => {
+      if (failRoomList && req.path === '/rooms') return res.status(500).json({ error: 'Simulated room list failure' });
       const proxy = http.request({ hostname: '127.0.0.1', port: backendPort, path: req.originalUrl, method: req.method, headers: req.headers }, response => { res.writeHead(response.statusCode || 500, response.headers); response.pipe(res); });
       proxy.on('error', error => res.status(502).end(error.message)); req.pipe(proxy);
     });
@@ -134,6 +137,13 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     await evaluate("document.querySelector('input[type=email]').focus()"); await cdp('Input.insertText', { text: 'hod-test@example.test' });
     await evaluate("document.querySelector('input[type=password]').focus()"); await cdp('Input.insertText', { text: 'admin123' });
     await clickText('Login'); await waitFor("location.pathname === '/' && document.body.innerText.includes('Dashboard')");
+    failRoomList = true;
+    await navigate('/live-availability'); await waitFor("document.body.innerText.includes('Room GEN-ROOM')");
+    assert.equal(await evaluate("document.body.innerText.includes('Unable to check module dependencies')"), false);
+    assert.deepEqual(await evaluate(`[...${liveTypeSelect}.options].map(option => option.value)`), ['', 'Seminar Hall', 'Auditorium', 'Mini Auditorium']);
+    await navigate('/vacant-rooms'); await waitFor("document.body.innerText.includes('Room GEN-ROOM')");
+    assert.equal(await evaluate("document.body.innerText.includes('Unable to check module dependencies')"), false);
+    failRoomList = false;
     await navigate('/bookings'); await waitFor("document.body.innerText.includes('Request Additional Room')");
     await evaluate(`(() => { const e=${dateInput}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2035-01-01'); e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     assert.equal(await evaluate("document.body.innerText.includes('Module Dependency Required')"), false);
