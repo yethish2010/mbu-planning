@@ -44,6 +44,7 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
       INSERT INTO departments (id,department_id,name,school_id) VALUES (1,'D1','Test Department',1);
       INSERT INTO users (full_name,employee_id,role,email,password,school,department) SELECT 'Test HOD','HOD1','HOD','hod-test@example.test',password,'Test School','Test Department' FROM users WHERE email='admin@smartcampus.ai';
       INSERT INTO users (full_name,employee_id,role,email,password) SELECT 'Test Planning Dean','PD1','Dean (P&M)','planning-test@example.test',password FROM users WHERE email='admin@smartcampus.ai';
+      INSERT INTO users (full_name,employee_id,role,email,password) SELECT 'Test Vice Chancellor','VC1','Vice Chancellor','executive-test@example.test',password FROM users WHERE email='admin@smartcampus.ai';
       INSERT INTO personnel_designations (id,designation_name,status) VALUES (100,'Chancellor','Active');
       INSERT INTO officials (id,official_code,full_name,status) VALUES (100,'CH1','Test Chancellor','Active');
       INSERT INTO official_responsibility_assignments (official_id,designation_id,assignment_kind,scope_type,status) VALUES (100,100,'Leadership','University','Active');
@@ -140,6 +141,9 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     await navigate('/live-availability'); await waitFor("document.body.innerText.includes('Room GEN-ROOM')");
     assert.equal(await evaluate("document.body.innerText.includes('Unable to check module dependencies')"), false);
     assert.deepEqual(await evaluate(`[...${liveTypeSelect}.options].map(option => option.value)`), ['', 'Seminar Hall', 'Auditorium', 'Mini Auditorium']);
+    const hodRecommendations = "[...document.querySelectorAll('h3')].find(x=>x.textContent.trim()==='Recommended Booking Options').parentElement.parentElement.parentElement";
+    await waitFor(`${hodRecommendations}.innerText.includes('BEST SUITABLE')`);
+    assert.equal(await evaluate(`${hodRecommendations}.innerText.includes('Book Now')`), true);
     const liveDepartmentSelect = "[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Department').parentElement.querySelector('select')";
     assert.equal(await evaluate(`${liveDepartmentSelect}.value`), '');
     await evaluate(`(() => { const e=${dateInput}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2035-01-01'); e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); })()`);
@@ -178,7 +182,19 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     await clickText('Submit Request');
     await waitFor("document.body.innerText.includes('Submitted 3 room requirement(s)')");
     await waitFor("document.body.innerText.includes('0 of 3 room requirements approved')");
-    console.log('Browser verified login, building policy, Chancellor assignment, live conflict buttons and vacancy exclusions.');
+    await clickText('Logout'); await waitFor("!!document.querySelector('input[type=email]')");
+    await evaluate("document.querySelector('input[type=email]').focus()"); await cdp('Input.insertText', { text: 'executive-test@example.test' });
+    await evaluate("document.querySelector('input[type=password]').focus()"); await cdp('Input.insertText', { text: 'admin123' });
+    await clickText('Login'); await waitFor("location.pathname === '/' && document.body.innerText.includes('Dashboard')");
+    await navigate('/live-availability');
+    await waitFor("document.body.innerText.includes('Recommended Booking Options') && document.body.innerText.includes('Room GEN-ROOM')");
+    const recommendations = "[...document.querySelectorAll('h3')].find(x=>x.textContent.trim()==='Recommended Booking Options').parentElement.parentElement.parentElement";
+    assert.match(await evaluate(`${recommendations}.innerText`), /BEST SUITABLE/);
+    assert.match(await evaluate(`${recommendations}.innerText`), /Type:/);
+    assert.match(await evaluate(`${recommendations}.innerText`), /Capacity:/);
+    assert.equal(await evaluate(`${recommendations}.innerText.includes('Book Now')`), false);
+    assert.equal(await evaluate(`${recommendations}.innerText.includes('GEN-CLASS')`), false);
+    console.log('Browser verified room policies, HOD booking, and executive recommendation cards.');
   } finally {
     await closeBrowser?.(); ws?.close(); await delay(1500); await stop(chrome); await stop(server);
     if (frontendServer) await new Promise(resolve => { frontendServer.close(resolve); frontendServer.closeAllConnections?.(); });
