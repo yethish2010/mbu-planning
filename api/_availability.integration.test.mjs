@@ -227,6 +227,8 @@ test('availability and booking APIs share recorded room status rules', { timeout
     const viewDb = new Database(dbPath);
     viewDb.exec(`
       INSERT INTO users (full_name, employee_id, role, email, password) SELECT 'Planning Dean', 'PD1', 'Dean (P&M)', 'planning@example.test', password FROM users WHERE email = 'admin@smartcampus.ai';
+      INSERT INTO users (full_name, employee_id, role, email, password) SELECT 'Test Administrator', 'ADM1', 'Administrator', 'administrator@example.test', password FROM users WHERE email = 'admin@smartcampus.ai';
+      INSERT INTO users (full_name, employee_id, role, email, password) SELECT 'Test Admin', 'ADM2', 'Admin', 'admin-role@example.test', password FROM users WHERE email = 'admin@smartcampus.ai';
       INSERT INTO users (full_name, employee_id, role, email, password, school) SELECT 'School Dean', 'SD1', 'Dean', 'dean@example.test', password, 'Test School' FROM users WHERE email = 'admin@smartcampus.ai';
       INSERT INTO rooms (id, room_id, room_number, floor_id, room_type, capacity, status) VALUES
         (30, 'R30', 'Test Classroom', 1, 'Classroom', 80, 'Available'),
@@ -249,23 +251,21 @@ test('availability and booking APIs share recorded room status rules', { timeout
       assert.equal(response.status, 200, await response.clone().text());
       return response.json();
     };
-    const adminView = await getView(headers);
-    for (const id of [32, 33, 34]) assert.ok(adminView.rooms.some(room => room.id === id));
-    for (const id of [30, 31, 35]) assert.ok(!adminView.rooms.some(room => room.id === id));
-    assert.ok(adminView.rooms.every(room => room.availableForBooking && ['Seminar Hall', 'Auditorium', 'Mini Auditorium'].includes(room.roomType)));
-    assert.equal(adminView.summary.totalRooms, adminView.rooms.length);
-    assert.equal(adminView.summary.available + adminView.summary.bestSuitable, adminView.rooms.length);
-    assert.ok(adminView.recommendedRooms.every(room => adminView.rooms.some(item => item.id === room.id)));
-    assert.equal((await getView(headers, '&roomType=Classroom')).rooms.length, 0);
-    for (const roleHeaders of [await signIn('planning@example.test'), deputyHeaders]) {
+    for (const roleHeaders of [headers, await signIn('administrator@example.test'), await signIn('admin-role@example.test'), await signIn('planning@example.test'), deputyHeaders]) {
       const unrestricted = await getView(roleHeaders);
       for (const id of [30, 31, 32, 33, 34, 35]) assert.ok(unrestricted.rooms.some(room => room.id === id));
+      assert.ok((await getView(roleHeaders, '&roomType=Classroom')).rooms.some(room => room.id === 30));
+      assert.ok((await getView(roleHeaders, '&roomType=Smart%20Classroom')).rooms.some(room => room.id === 31));
     }
     for (const roleHeaders of [hodHeaders, await signIn('dean@example.test')]) {
       const scoped = await getView(roleHeaders);
       for (const id of [32, 33, 34]) assert.ok(scoped.rooms.some(room => room.id === id));
       for (const id of [30, 31, 35]) assert.ok(!scoped.rooms.some(room => room.id === id));
       assert.ok(scoped.rooms.every(room => room.availableForBooking && ['Seminar Hall', 'Auditorium', 'Mini Auditorium'].includes(room.roomType)));
+      assert.equal(scoped.summary.totalRooms, scoped.rooms.length);
+      assert.equal(scoped.summary.available + scoped.summary.bestSuitable, scoped.rooms.length);
+      assert.ok(scoped.recommendedRooms.every(room => scoped.rooms.some(item => item.id === room.id)));
+      assert.equal((await getView(roleHeaders, '&roomType=Classroom')).rooms.length, 0);
     }
     const bookingCheck = await (await fetch(`${base}/api/live-availability?${viewQuery}`, { headers })).json();
     assert.ok(bookingCheck.rooms.some(room => room.id === 30));

@@ -9695,7 +9695,7 @@ app.get(["/api/live-availability", "/api/live-availability/view"], authenticate,
     return res.status(400).json({ error: "Minimum capacity must be a valid non-negative number." });
   }
   try {
-    const restrictedLiveView = req.path === "/api/live-availability/view" && !["Dean (P&M)", "Deputy Dean (P&M)"].includes(normalizeRoleLabel(req.user?.role));
+    const restrictedLiveView = req.path === "/api/live-availability/view" && !isAdminRole(req.user?.role) && !["Dean (P&M)", "Deputy Dean (P&M)"].includes(normalizeRoleLabel(req.user?.role));
     const scopedRoomIds = await getScopedMappedRoomIdsForUser(req.user);
     const snapshot = await getSharedAvailabilitySnapshot({
       date,

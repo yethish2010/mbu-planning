@@ -22648,7 +22648,7 @@ function LiveRoomAvailability() {
   const location = useLocation();
   const navigate = useNavigate();
   const isVacantRoomsView = location.pathname === '/vacant-rooms';
-  const restrictedLiveView = !isVacantRoomsView && !['Dean (P&M)', 'Deputy Dean (P&M)'].includes(canonicalizeRoleLabel(user?.role));
+  const restrictedLiveView = !isVacantRoomsView && !isAdminRole(user?.role) && !['Dean (P&M)', 'Deputy Dean (P&M)'].includes(canonicalizeRoleLabel(user?.role));
   const initialLoadRef = useRef(false);
   const loadedAvailabilityPathRef = useRef<string | null>(null);
   const [campuses, setCampuses] = useState<any[]>([]);
@@ -23105,7 +23105,7 @@ function LiveRoomAvailability() {
     }
   };
 
-  const roomTypeOptions = restrictedLiveView ? ['Seminar Hall', 'Auditorium', 'Mini Auditorium'] : ['Classroom', 'Lab', 'Seminar Hall', 'Auditorium', 'Mini Auditorium', 'Meeting Room', 'Other'];
+  const roomTypeOptions = restrictedLiveView ? ['Seminar Hall', 'Auditorium', 'Mini Auditorium'] : ['Classroom', 'Smart Classroom', 'Lab', 'Seminar Hall', 'Auditorium', 'Mini Auditorium', 'Meeting Room', 'Other'];
   const liveAvailabilitySummaryCards = [
     {
       label: 'Total Inventory',

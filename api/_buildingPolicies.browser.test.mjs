@@ -102,11 +102,9 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     await evaluate("(() => { const s=[...document.querySelectorAll('[role=dialog] select')].find(s=>[...s.options].some(o=>o.textContent.includes('exclusively for Chancellor'))); s.value='1'; s.dispatchEvent(new Event('change',{bubbles:true})); })()");
     await evaluate("document.querySelector('[role=dialog] form').requestSubmit()");
     await waitFor("!document.querySelector('[role=dialog]')");
-    await navigate('/live-availability'); await waitFor("document.body.innerText.includes('Room GEN-ROOM')");
-    assert.equal(await evaluate("document.body.innerText.includes('Room LIB-HALL')"), false);
-    assert.equal(await evaluate("document.body.innerText.includes('Room CH-ROOM')"), false);
+    await navigate('/live-availability'); await waitFor("document.body.innerText.includes('Room GEN-ROOM') && document.body.innerText.includes('Room LIB-HALL') && document.body.innerText.includes('Room CH-ROOM')");
     const liveTypeSelect = "[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Room Type').parentElement.querySelector('select')";
-    assert.deepEqual(await evaluate(`[...${liveTypeSelect}.options].map(option => option.value)`), ['', 'Seminar Hall', 'Auditorium', 'Mini Auditorium']);
+    assert.deepEqual(await evaluate(`[...${liveTypeSelect}.options].map(option => option.value)`), ['', 'Classroom', 'Smart Classroom', 'Lab', 'Seminar Hall', 'Auditorium', 'Mini Auditorium', 'Meeting Room', 'Other']);
     await clickText('Logout'); await waitFor("!!document.querySelector('input[type=email]')");
     await evaluate("document.querySelector('input[type=email]').focus()"); await cdp('Input.insertText', { text: 'planning-test@example.test' });
     await evaluate("document.querySelector('input[type=password]').focus()"); await cdp('Input.insertText', { text: 'admin123' });
@@ -118,6 +116,7 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     await evaluate(`(() => { const e=${dateInput}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2035-01-01'); e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     await clickText('Check Live Availability'); await waitFor("document.body.innerText.includes('Room GEN-ROOM') && !document.body.innerText.includes('Filters changed; recheck')");
     const card = "[...document.querySelectorAll('h5')].find(x=>x.innerText.includes('GEN-ROOM')).parentElement.parentElement.parentElement";
+    await waitFor(`!!([...document.querySelectorAll('h5')].find(x=>x.innerText.includes('GEN-ROOM'))?.parentElement?.parentElement?.parentElement?.querySelector('button'))`);
     await evaluate(`${card}.querySelector('button').click()`);
     await waitFor(`${card}.innerText.includes('No recorded conflicts') || ${card}.innerText.includes('Booked / occupied slots')`);
     await evaluate(`(() => { const b=[...${card}.querySelectorAll('button')].find(x=>x.textContent.trim()==='Booked / occupied slots'); b.click(); })()`);
