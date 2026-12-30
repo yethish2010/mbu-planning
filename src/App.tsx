@@ -19785,6 +19785,7 @@ function BookingManagement() {
   const [showRoomSearch, setShowRoomSearch] = useState(false);
   const [bookingMessage, setBookingMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [bookingModal, setBookingModal] = useState<{ rooms: any[]; combined?: boolean } | null>(null);
+  const [additionalRoomType, setAdditionalRoomType] = useState('');
   const [bookingForm, setBookingForm] = useState({
     eventName: '',
     purpose: '',
@@ -20671,6 +20672,7 @@ function BookingManagement() {
   const openAdditionalRoomRequestModal = () => {
     setBookingMessage(null);
     setSelectedBookingSlotWindowKey('');
+    setAdditionalRoomType('');
     setBookingForm({
       eventName: '',
       purpose: '',
@@ -20742,7 +20744,7 @@ function BookingManagement() {
     }
     const errors: string[] = [];
     const roomsToSubmit = bookingForm.requestType === 'Additional Room'
-      ? [{ id: null, room_type: searchCriteria.roomType || 'Additional Room Requirement', room_number: 'Allocation Pending' }]
+      ? [{ id: null, room_type: additionalRoomType || 'Additional Room Requirement', room_number: 'Allocation Pending' }]
       : bookingModal.rooms;
 
     for (let dateIndex = 0; dateIndex < bookingDates.length; dateIndex += 1) {
@@ -21952,9 +21954,9 @@ function BookingManagement() {
                 <>
                   <div className="space-y-1">
                     <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Room Type Requested (Optional)</label>
-                    <select value={searchCriteria.roomType} onChange={e => setSearchCriteria(prev => ({ ...prev, roomType: e.target.value }))} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg">
-                      <option value="">Any suitable room</option>
-                      {Array.from(new Set([...roomTypes, 'Seminar Hall', 'Auditorium', 'Mini Auditorium'])).sort().map(type => <option key={type} value={type}>{type}</option>)}
+                    <select value={additionalRoomType} onChange={e => setAdditionalRoomType(e.target.value)} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg">
+                      <option value="">Select room type (optional)</option>
+                      {['Classroom', 'Smart Classroom', 'Seminar Hall', 'Auditorium', 'Mini Auditorium'].map(type => <option key={type} value={type}>{type}</option>)}
                     </select>
                   </div>
                   <div className="space-y-1">

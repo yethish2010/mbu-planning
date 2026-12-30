@@ -130,7 +130,10 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     assert.equal(await evaluate("document.body.innerText.includes('Search for a specific room')"), true);
     await clickText('Request Additional Room');
     await waitFor("[...document.querySelectorAll('label')].some(x=>x.textContent.trim()==='Room Type Requested (Optional)')");
-    assert.equal(await evaluate("[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Room Type Requested (Optional)').parentElement.querySelector('select').innerText.includes('Auditorium')"), true);
+    const requestedTypeSelect = "[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Room Type Requested (Optional)').parentElement.querySelector('select')";
+    assert.deepEqual(await evaluate(`[...${requestedTypeSelect}.options].map(option => option.value)`), ['', 'Classroom', 'Smart Classroom', 'Seminar Hall', 'Auditorium', 'Mini Auditorium']);
+    await evaluate(`(() => { const select = ${requestedTypeSelect}; select.value = 'Smart Classroom'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    assert.equal(await evaluate(`${requestedTypeSelect}.value`), 'Smart Classroom');
     console.log('Browser verified login, building policy, Chancellor assignment, live conflict buttons and vacancy exclusions.');
   } finally {
     await closeBrowser?.(); ws?.close(); await delay(1500); await stop(chrome); await stop(server);
