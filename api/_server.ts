@@ -7672,7 +7672,7 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
 
       if (tableName === "bookings") {
         const bookingRows = await db.prepare(`
-          SELECT bk.*, r.room_number, d.name as department_name
+          SELECT bk.*, r.room_number, r.room_type AS assigned_room_type, d.name as department_name
           FROM bookings bk
           LEFT JOIN rooms r ON bk.room_id = r.id
           LEFT JOIN departments d ON bk.department_id = d.id

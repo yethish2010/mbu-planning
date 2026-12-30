@@ -20220,6 +20220,17 @@ function BookingManagement() {
     if (booking.request_type === 'Additional Room') return booking.room_number || 'Allocation Pending';
     return booking.room_number || 'Not selected';
   }
+  const getBookingRoomTypes = (booking: any) => {
+    const types = getBookingItems(booking).map((item: any) => {
+      const assignedType = item.room_id
+        ? item.assigned_room_type || rooms.find((room: any) => idsMatch(room.id, item.room_id))?.room_type
+        : '';
+      if (assignedType?.toString().trim()) return assignedType.toString().trim();
+      const requestedType = item.room_type?.toString().trim();
+      return requestedType ? `${requestedType} (requested)` : 'Not specified';
+    });
+    return Array.from(new Set(types)).join(', ');
+  };
   const groupedBookings = useMemo(() => {
     const groups = new Map<string, any[]>();
 
@@ -21766,6 +21777,7 @@ function BookingManagement() {
               <tr className="border-b border-slate-100">
                 <th className="py-4 px-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Event</th>
                 <th className="py-4 px-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Room</th>
+                <th className="py-4 px-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Room Type</th>
                 <th className="py-4 px-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Date & Time</th>
                 <th className="py-4 px-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Status</th>
                 <th className="py-4 px-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Actions</th>
@@ -21800,6 +21812,7 @@ function BookingManagement() {
                     )}
                   </td>
                   <td className="py-4 px-4 font-medium text-slate-700">{getBookingRoomNumber(booking)}</td>
+                  <td className="py-4 px-4 text-sm text-slate-700">{getBookingRoomTypes(booking)}</td>
                   <td className="py-4 px-4">
                     <p className="text-sm text-slate-700">{getBookingDateLabel(booking)}</p>
                     <p className="text-xs text-slate-500">{getBookingTimeLabel(booking)}</p>
@@ -21914,7 +21927,7 @@ function BookingManagement() {
               })}
               {filteredBookings.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-400 italic">No bookings found.</td>
+                  <td colSpan={6} className="py-8 text-center text-slate-400 italic">No bookings found.</td>
                 </tr>
               )}
             </tbody>

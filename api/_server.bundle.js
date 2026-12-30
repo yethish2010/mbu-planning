@@ -1,4 +1,4 @@
-// tmp/multi-commit/api/_server.ts
+// api/_server.ts
 import express from "express";
 import fs2 from "fs";
 import path2, { dirname } from "path";
@@ -13,7 +13,7 @@ import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
 import * as mammoth from "mammoth";
 
-// tmp/multi-commit/api/_db.ts
+// api/_db.ts
 import fs from "fs";
 import path from "path";
 import { Pool } from "pg";
@@ -168,7 +168,7 @@ var createDatabaseClient = async (options) => {
   return createPostgresAdapter(() => pool);
 };
 
-// tmp/multi-commit/api/_availability.ts
+// api/_availability.ts
 var isPastCampusWindow = (date, time, now) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time || "")) return true;
   return date < now.date || date === now.date && time.slice(0, 5) < now.time;
@@ -246,7 +246,7 @@ var findNextRecordedWindow = (startTime, endTime, intervals) => {
   return `${String(Math.floor(candidate / 60)).padStart(2, "0")}:${String(candidate % 60).padStart(2, "0")}`;
 };
 
-// tmp/multi-commit/api/_reservationGuard.ts
+// api/_reservationGuard.ts
 var sqliteReservationGuardSql = `
   CREATE INDEX IF NOT EXISTS idx_booking_reservation_guard ON bookings (room_id, date, status, start_time, end_time);
   CREATE INDEX IF NOT EXISTS idx_temporary_reservation_guard ON temporary_room_allocations (room_id, approved_date, status, start_time, end_time);
@@ -335,7 +335,7 @@ var ensureReservationGuard = async (db2) => {
   });
 };
 
-// tmp/multi-commit/api/_server.ts
+// api/_server.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = dirname(__filename);
 var projectRoot = path2.resolve(__dirname, "..");
@@ -6830,7 +6830,7 @@ var createCrudRoutes = (tableName, idField = "id") => {
       }
       if (tableName === "bookings") {
         const bookingRows = await db.prepare(`
-          SELECT bk.*, r.room_number, d.name as department_name
+          SELECT bk.*, r.room_number, r.room_type AS assigned_room_type, d.name as department_name
           FROM bookings bk
           LEFT JOIN rooms r ON bk.room_id = r.id
           LEFT JOIN departments d ON bk.department_id = d.id

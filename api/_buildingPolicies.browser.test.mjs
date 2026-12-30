@@ -50,6 +50,12 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
       INSERT INTO official_responsibility_assignments (official_id,designation_id,assignment_kind,scope_type,status) VALUES (100,100,'Leadership','University','Active');
       INSERT INTO space_assignments (id,official_id,assignee_type,scope_type,building_id,status,exclusive_to_chancellor) VALUES (1,100,'Official','Building',2,'Active',0);
       INSERT INTO bookings (request_id,faculty_name,department_id,event_name,room_id,room_type,date,start_time,end_time,status) VALUES ('BOOK1','Test',1,'Test Booking',4,'Seminar Hall','2035-01-01','09:00','10:00','Approved');
+      INSERT INTO bookings (request_id,faculty_name,department_id,event_name,room_id,room_type,request_type,request_group_id,date,start_time,end_time,status) VALUES
+        ('TYPE-A','Test',1,'Assigned type test',4,'Auditorium','Department Room',NULL,'2035-01-02','11:00','12:00','Pending'),
+        ('TYPE-B','Test',1,'Requested type test',NULL,'Mini Auditorium','Additional Room',NULL,'2035-01-02','11:00','12:00','Pending'),
+        ('TYPE-C','Test',1,'Unspecified type test',NULL,NULL,'Additional Room',NULL,'2035-01-02','11:00','12:00','Pending'),
+        ('TYPE-D','Test',1,'Grouped type test',4,'Seminar Hall','Department Room','TYPE-GROUP','2035-01-02','11:00','12:00','Pending'),
+        ('TYPE-E','Test',1,'Grouped type test',5,'Auditorium','Department Room','TYPE-GROUP','2035-01-03','11:00','12:00','Pending');
     `); db.close();
     const frontend = express();
     let failRoomList = false;
@@ -89,6 +95,13 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     assert.equal(await evaluate("document.querySelector('input[type=email]').value"), 'admin@smartcampus.ai');
     assert.equal(await evaluate("document.querySelector('input[type=password]').value"), 'admin123');
     await clickText('Login'); await waitFor("location.pathname === '/' && document.body.innerText.includes('Dashboard')");
+    await navigate('/bookings'); await waitFor("[...document.querySelectorAll('tr')].some(row => row.innerText.includes('Assigned type test'))");
+    const bookingHeaders = await evaluate("[...document.querySelectorAll('table')].find(t=>t.innerText.includes('Assigned type test')).querySelectorAll('th') && [...[...document.querySelectorAll('table')].find(t=>t.innerText.includes('Assigned type test')).querySelectorAll('th')].map(th=>th.innerText.trim())");
+    assert.deepEqual(bookingHeaders, ['EVENT', 'ROOM', 'ROOM TYPE', 'DATE & TIME', 'STATUS', 'ACTIONS']);
+    for (const [event, expected] of [['Assigned type test','Seminar Hall'], ['Requested type test','Mini Auditorium (requested)'], ['Unspecified type test','Not specified'], ['Grouped type test','Seminar Hall, Auditorium']]) {
+      const actual = await evaluate(`([...document.querySelectorAll('tr')].find(row=>row.innerText.includes(${JSON.stringify(event)})))?.cells[2]?.innerText.trim()`);
+      assert.equal(actual, expected, event);
+    }
     await navigate('/buildings'); await waitFor("[...document.querySelectorAll('tr')].some(x => x.innerText.includes('Test Library'))");
     const row = "[...document.querySelectorAll('tr')].find(x => x.innerText.includes('Test Library'))";
     assert.match(await evaluate(`${row}.innerText`), /Test Library/);
