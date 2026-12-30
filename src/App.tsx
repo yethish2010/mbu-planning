@@ -22827,10 +22827,14 @@ function LiveRoomAvailability() {
   }, [filters.endTime, filters.startTime, liveBookingSlotWindows, liveSlotDrivenBooking, selectedLiveBookingSlotWindowKey]);
 
   useEffect(() => {
+    if (restrictedLiveView) setFilters(prev => prev.departmentId ? { ...prev, departmentId: '' } : prev);
+  }, [restrictedLiveView]);
+
+  useEffect(() => {
     if (!isHodUser || !userDepartmentId) return;
-    setFilters(prev => prev.departmentId === userDepartmentId ? prev : { ...prev, departmentId: userDepartmentId });
+    if (!restrictedLiveView) setFilters(prev => prev.departmentId === userDepartmentId ? prev : { ...prev, departmentId: userDepartmentId });
     setBookingForm(prev => prev.departmentId === userDepartmentId ? prev : { ...prev, departmentId: userDepartmentId });
-  }, [isHodUser, userDepartmentId]);
+  }, [isHodUser, userDepartmentId, restrictedLiveView]);
 
   const selectedBuilding = buildings.find(building => idsMatch(building.id, filters.buildingId));
   const selectedBuildingBlocks = selectedBuilding
@@ -23055,7 +23059,8 @@ function LiveRoomAvailability() {
     setNotice(null);
     try {
       const checkParams = new URLSearchParams({ date: filters.date, startTime: liveBookingStartTime, endTime: liveBookingEndTime });
-      const latest = await apiJson(`/api/live-availability?${checkParams.toString()}`);
+      const checkEndpoint = restrictedLiveView ? '/api/live-availability/view' : '/api/live-availability';
+      const latest = await apiJson(`${checkEndpoint}?${checkParams.toString()}`);
       const checkedRoom = (latest.rooms || []).find((room: any) => idsMatch(room.id, bookingRoom.id));
       if (!checkedRoom?.availableForBooking) {
         throw new Error('This room is no longer available for the final booking window. Please select another room or time.');
@@ -23347,12 +23352,12 @@ function LiveRoomAvailability() {
               value={filters.departmentId}
               onChange={e => {
                 const departmentId = e.target.value;
-                if (isHodUser) setSelectedHodDepartmentId(departmentId);
+                if (isHodUser && !restrictedLiveView) setSelectedHodDepartmentId(departmentId);
                 setFilters(prev => ({ ...prev, departmentId }));
               }}
               className="w-full px-3 py-2.5 border border-slate-200 rounded-xl bg-slate-50"
             >
-              <option value="">{isHodUser ? 'Select Department' : 'All Departments'}</option>
+              <option value="">{isHodUser && !restrictedLiveView ? 'Select Department' : 'All Departments'}</option>
               {bookingDepartmentOptions.map((department: any) => <option key={department.id} value={department.id}>{department.name}</option>)}
             </select>
           </div>

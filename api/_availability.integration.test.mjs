@@ -238,7 +238,10 @@ test('availability and booking APIs share recorded room status rules', { timeout
         (34, 'R34', 'Test Mini Auditorium', 1, 'Mini Auditorium', 80, 'Available'),
         (35, 'R35', 'Test Booked Hall', 1, 'Seminar Hall', 80, 'Available'),
         (36, 'R36', 'Second Classroom', 1, 'Classroom', 80, 'Available'),
-        (37, 'R37', 'Small Classroom', 1, 'Classroom', 40, 'Available');
+        (37, 'R37', 'Small Classroom', 1, 'Classroom', 40, 'Available'),
+        (40, 'R40', 'Shared Seminar', 1, 'Seminar Hall', 80, 'Available'),
+        (41, 'R41', 'Shared Auditorium', 1, 'Auditorium', 80, 'Available'),
+        (42, 'R42', 'Shared Mini Auditorium', 1, 'Mini Auditorium', 80, 'Available');
       INSERT INTO department_allocations (school_id, department_id, room_id) VALUES
         (1, 1, 30), (1, 1, 31), (1, 1, 32), (1, 1, 33), (1, 1, 34), (1, 1, 35);
       INSERT INTO bookings (request_id, faculty_name, department_id, event_name, room_id, room_type, date, start_time, end_time, status)
@@ -259,7 +262,7 @@ test('availability and booking APIs share recorded room status rules', { timeout
     }
     for (const roleHeaders of [hodHeaders, await signIn('dean@example.test')]) {
       const scoped = await getView(roleHeaders);
-      for (const id of [32, 33, 34]) assert.ok(scoped.rooms.some(room => room.id === id));
+      for (const id of [32, 33, 34, 40, 41, 42]) assert.ok(scoped.rooms.some(room => room.id === id));
       for (const id of [30, 31, 35]) assert.ok(!scoped.rooms.some(room => room.id === id));
       assert.ok(scoped.rooms.every(room => room.availableForBooking && ['Seminar Hall', 'Auditorium', 'Mini Auditorium'].includes(room.roomType)));
       assert.equal(scoped.summary.totalRooms, scoped.rooms.length);
@@ -267,6 +270,15 @@ test('availability and booking APIs share recorded room status rules', { timeout
       assert.ok(scoped.recommendedRooms.every(room => scoped.rooms.some(item => item.id === room.id)));
       assert.equal((await getView(roleHeaders, '&roomType=Classroom')).rooms.length, 0);
     }
+    const explicitlyFiltered = await getView(hodHeaders, '&departmentId=1');
+    assert.ok(!explicitlyFiltered.rooms.some(room => room.id === 40));
+    const mappedCheck = await (await fetch(`${base}/api/live-availability?${viewQuery}`, { headers: hodHeaders })).json();
+    assert.ok(!mappedCheck.rooms.some(room => room.id === 40));
+    const sharedRequest = await fetch(`${base}/api/bookings`, { method: 'POST', headers: hodHeaders, body: JSON.stringify({ request_id: 'SHARED-HALL-REQUEST', event_name: 'Shared hall booking', department_id: 1, room_id: 40, room_type: 'Seminar Hall', date, start_time: '15:00', end_time: '16:00', purpose_type: 'Non-Academic', status: 'Pending' }) });
+    assert.equal(sharedRequest.status, 200, await sharedRequest.clone().text());
+    const sharedBooking = await sharedRequest.json();
+    assert.equal(sharedBooking.status, 'Pending');
+    assert.equal(sharedBooking.department_id, 1);
     const bookingCheck = await (await fetch(`${base}/api/live-availability?${viewQuery}`, { headers })).json();
     assert.ok(bookingCheck.rooms.some(room => room.id === 30));
     const multiPayload = { request_token: 'd9621cc0-d211-4bfa-9117-2419e66fb126', event_name: 'Multi-room event', department_id: 1, dates: [date], start_time: '15:00', end_time: '16:00', purpose_type: 'Non-Academic', requirements: [{ room_type: 'Classroom', quantity: 2, required_capacity: 60 }, { room_type: 'Seminar Hall', quantity: 1, required_capacity: 70 }] };

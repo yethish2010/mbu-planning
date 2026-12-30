@@ -9696,7 +9696,7 @@ app.get(["/api/live-availability", "/api/live-availability/view"], authenticate,
   }
   try {
     const restrictedLiveView = req.path === "/api/live-availability/view" && !isAdminRole(req.user?.role) && !["Dean (P&M)", "Deputy Dean (P&M)"].includes(normalizeRoleLabel(req.user?.role));
-    const scopedRoomIds = await getScopedMappedRoomIdsForUser(req.user);
+    const scopedRoomIds = restrictedLiveView ? null : await getScopedMappedRoomIdsForUser(req.user);
     const snapshot = await getSharedAvailabilitySnapshot({
       date,
       startTime,

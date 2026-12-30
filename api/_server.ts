@@ -10831,7 +10831,9 @@ app.get(["/api/live-availability", "/api/live-availability/view"], authenticate,
     const restrictedLiveView = req.path === "/api/live-availability/view"
       && !isAdminRole((req as any).user?.role)
       && !["Dean (P&M)", "Deputy Dean (P&M)"].includes(normalizeRoleLabel((req as any).user?.role));
-    const scopedRoomIds = await getScopedMappedRoomIdsForUser((req as any).user);
+    // Restricted live view is a campus-wide search for bookable shared halls.
+    // Other availability endpoints retain their existing department room scope.
+    const scopedRoomIds = restrictedLiveView ? null : await getScopedMappedRoomIdsForUser((req as any).user);
     const snapshot = await getSharedAvailabilitySnapshot({
       date,
       startTime,
