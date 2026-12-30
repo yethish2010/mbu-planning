@@ -39,7 +39,7 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
       INSERT INTO buildings (id,building_id,campus_id,name,description) VALUES (1,'B1',1,'Test Library','Test library'),(2,'B2',1,'Chancellor Test Building','Test building'),(3,'B3',1,'General Test Building','Test building');
       INSERT INTO blocks (id,block_id,building_id,name) VALUES (1,'BL1',1,'Main Block'),(2,'BL2',2,'Main Block'),(3,'BL3',3,'Main Block');
       INSERT INTO floors (id,floor_id,block_id,floor_number) VALUES (1,'F1',1,0),(2,'F2',2,0),(3,'F3',3,0);
-      INSERT INTO rooms (id,room_id,room_number,floor_id,room_type,capacity,status) VALUES (1,'R1','LIB-READ',1,'Reading Room',0,'Available'),(2,'R2','LIB-HALL',1,'Seminar Hall',100,'Available'),(3,'R3','CH-ROOM',2,'Seminar Hall',100,'Available'),(4,'R4','GEN-ROOM',3,'Seminar Hall',100,'Available');
+      INSERT INTO rooms (id,room_id,room_number,floor_id,room_type,capacity,status) VALUES (1,'R1','LIB-READ',1,'Reading Room',0,'Available'),(2,'R2','LIB-HALL',1,'Seminar Hall',100,'Available'),(3,'R3','CH-ROOM',2,'Seminar Hall',100,'Available'),(4,'R4','GEN-ROOM',3,'Seminar Hall',100,'Available'),(5,'R5','GEN-AUD',3,'Auditorium',200,'Available'),(6,'R6','GEN-MINI',3,'Mini Auditorium',80,'Available'),(7,'R7','GEN-CLASS',3,'Classroom',60,'Available');
       INSERT INTO schools (id,school_id,name) VALUES (1,'S1','Test School');
       INSERT INTO departments (id,department_id,name,school_id) VALUES (1,'D1','Test Department',1);
       INSERT INTO users (full_name,employee_id,role,email,password,school,department) SELECT 'Test HOD','HOD1','HOD','hod-test@example.test',password,'Test School','Test Department' FROM users WHERE email='admin@smartcampus.ai';
@@ -145,6 +145,14 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     await evaluate(`(() => { const e=${dateInput}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2035-01-01'); e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     await evaluate("(() => { for (const [label,value] of [['Start Time','11:00'],['End Time','12:00']]) { const input=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()===label).parentElement.querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value); input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); } })()");
     await clickText('Check Live Availability'); await waitFor("document.body.innerText.includes('Room GEN-ROOM') && !document.body.innerText.includes('Filters changed; recheck')");
+    for (const [room, type, capacity] of [['GEN-ROOM', 'Seminar Hall', '100'], ['GEN-AUD', 'Auditorium', '200'], ['GEN-MINI', 'Mini Auditorium', '80']]) {
+      const roomCard = `[...document.querySelectorAll('h5')].find(x=>x.textContent.trim()===${JSON.stringify('Room ' + room)}).parentElement.parentElement.parentElement`;
+      await waitFor(`!!([...document.querySelectorAll('h5')].find(x=>x.textContent.trim()===${JSON.stringify('Room ' + room)}))`);
+      const details = await evaluate(`({ text: ${roomCard}.innerText, buttons: [...${roomCard}.querySelectorAll('button')].map(b=>b.textContent.trim()) })`);
+      for (const text of [`Type: ${type}`, `Capacity: ${capacity}`, 'General Test Building', 'Department Allocation:', 'Current Status:', 'Next Available:', 'Equipment:']) assert.ok(details.text.includes(text), `${room} missing ${text}`);
+      for (const button of ['Available slots', 'Booked / occupied slots', 'View Details', 'Book']) assert.ok(details.buttons.includes(button), `${room} missing ${button}`);
+    }
+    assert.equal(await evaluate("document.body.innerText.includes('Room GEN-CLASS')"), false);
     await waitFor(`([...${card}.querySelectorAll('button')].some(x=>x.textContent.trim()==='Book'))`);
     await evaluate(`([...${card}.querySelectorAll('button')].find(x=>x.textContent.trim()==='Book')).click()`);
     await waitFor("document.body.innerText.includes('Book Room GEN-ROOM')");
