@@ -136,14 +136,21 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     await evaluate("document.querySelector('input[type=password]').focus()"); await cdp('Input.insertText', { text: 'admin123' });
     await clickText('Login'); await waitFor("location.pathname === '/' && document.body.innerText.includes('Dashboard')");
     await navigate('/bookings'); await waitFor("document.body.innerText.includes('Request Additional Room')");
+    await evaluate(`(() => { const e=${dateInput}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2035-01-01'); e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     assert.equal(await evaluate("document.body.innerText.includes('Module Dependency Required')"), false);
     assert.equal(await evaluate("document.body.innerText.includes('Search for a specific room')"), true);
     await clickText('Request Additional Room');
-    await waitFor("[...document.querySelectorAll('label')].some(x=>x.textContent.trim()==='Room Type Requested (Optional)')");
-    const requestedTypeSelect = "[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Room Type Requested (Optional)').parentElement.querySelector('select')";
+    await waitFor("[...document.querySelectorAll('label')].some(x=>x.textContent.trim()==='Room Type Requested')");
+    const requestedTypeSelect = "[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Room Type Requested').parentElement.querySelector('select')";
     assert.deepEqual(await evaluate(`[...${requestedTypeSelect}.options].map(option => option.value)`), ['', 'Classroom', 'Smart Classroom', 'Seminar Hall', 'Auditorium', 'Mini Auditorium']);
-    await evaluate(`(() => { const select = ${requestedTypeSelect}; select.value = 'Smart Classroom'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    assert.equal(await evaluate(`${requestedTypeSelect}.value`), 'Smart Classroom');
+    await evaluate(`(() => { const select = ${requestedTypeSelect}; select.value = 'Classroom'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await evaluate("(() => { const input=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Number of Rooms').parentElement.querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'2'); input.dispatchEvent(new Event('input',{bubbles:true})); })()");
+    await clickText('+ Add another requirement');
+    await evaluate("(() => { const select=[...document.querySelectorAll('label')].filter(x=>x.textContent.trim()==='Room Type Requested')[1].parentElement.querySelector('select'); select.value='Seminar Hall'; select.dispatchEvent(new Event('change',{bubbles:true})); })()");
+    await evaluate("(() => { const input=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Event Name').parentElement.querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Browser multi-room event'); input.dispatchEvent(new Event('input',{bubbles:true})); })()");
+    await clickText('Submit Request');
+    await waitFor("document.body.innerText.includes('Submitted 3 room requirement(s)')");
+    await waitFor("document.body.innerText.includes('0 of 3 room requirements approved')");
     console.log('Browser verified login, building policy, Chancellor assignment, live conflict buttons and vacancy exclusions.');
   } finally {
     await closeBrowser?.(); ws?.close(); await delay(1500); await stop(chrome); await stop(server);

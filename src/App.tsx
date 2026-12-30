@@ -19785,7 +19785,10 @@ function BookingManagement() {
   const [showRoomSearch, setShowRoomSearch] = useState(false);
   const [bookingMessage, setBookingMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [bookingModal, setBookingModal] = useState<{ rooms: any[]; combined?: boolean } | null>(null);
-  const [additionalRoomType, setAdditionalRoomType] = useState('');
+  const [roomRequirements, setRoomRequirements] = useState([{ room_type: '', quantity: '1', required_capacity: '', preferred_building: '', equipment_required: '' }]);
+  const [submittingRequirements, setSubmittingRequirements] = useState(false);
+  const submittingRequirementsRef = useRef(false);
+  const multiRequestToken = useRef('');
   const [bookingForm, setBookingForm] = useState({
     eventName: '',
     purpose: '',
@@ -20619,6 +20622,8 @@ function BookingManagement() {
 
   const openBookingModal = (bookingRooms: any[], combined = false) => {
     setBookingMessage(null);
+    multiRequestToken.current = crypto.randomUUID();
+    setRoomRequirements([{ room_type: '', quantity: '1', required_capacity: searchCriteria.members, preferred_building: buildings.find(building => idsMatch(building.id, searchCriteria.buildingId))?.name || '', equipment_required: searchCriteria.equipment }]);
     reviewedBookingPendingWindow.current = '';
     setSelectedBookingSlotWindowKey('');
     setBookingForm({
@@ -20644,9 +20649,10 @@ function BookingManagement() {
     return candidateRooms
       .filter(room => {
         if (!isRoomReservable(room)) return false;
+        if (booking.multi_request_id && myBookings.some((item: any) => item.multi_request_id === booking.multi_request_id && item.id !== booking.id && idsMatch(item.room_id, room.id) && normalizeComparableDateValue(item.date) === normalizeComparableDateValue(booking.date) && item.start_time < booking.end_time && item.end_time > booking.start_time && !['Rejected', 'Postponed'].includes(item.status))) return false;
         if (requiredCapacity > 0 && (parseInt(room.capacity, 10) || 0) < requiredCapacity) return false;
         if (
-          !isAdditionalRoomRequest &&
+          (!isAdditionalRoomRequest || Boolean(booking.multi_request_id)) &&
           requestedRoomType &&
           requestedRoomType !== 'additional room requirement' &&
           normalizeRoomTypeValue(room.room_type) !== requestedRoomType
@@ -20671,8 +20677,9 @@ function BookingManagement() {
 
   const openAdditionalRoomRequestModal = () => {
     setBookingMessage(null);
+    multiRequestToken.current = crypto.randomUUID();
     setSelectedBookingSlotWindowKey('');
-    setAdditionalRoomType('');
+    setRoomRequirements([{ room_type: '', quantity: '1', required_capacity: searchCriteria.members, preferred_building: buildings.find(building => idsMatch(building.id, searchCriteria.buildingId))?.name || '', equipment_required: searchCriteria.equipment }]);
     setBookingForm({
       eventName: '',
       purpose: '',
@@ -20704,7 +20711,7 @@ function BookingManagement() {
       setBookingMessage({ type: 'error', text: 'Please select a department so the request can go to the respective HOD.' });
       return;
     }
-    if (bookingForm.requiredCapacity.trim() && (!/^\d+$/.test(bookingForm.requiredCapacity.trim()) || !Number.isSafeInteger(Number(bookingForm.requiredCapacity)) || Number(bookingForm.requiredCapacity) < 1)) {
+    if (bookingForm.requestType !== 'Additional Room' && bookingForm.requiredCapacity.trim() && (!/^\d+$/.test(bookingForm.requiredCapacity.trim()) || !Number.isSafeInteger(Number(bookingForm.requiredCapacity)) || Number(bookingForm.requiredCapacity) < 1)) {
       setBookingMessage({ type: 'error', text: 'Capacity must be a positive whole number when provided.' });
       return;
     }
@@ -20718,10 +20725,40 @@ function BookingManagement() {
         return formatLocalDate(bookingDate);
       })
       : getBookingDates();
+    if (bookingForm.requestType === 'Additional Room') {
+      if (submittingRequirementsRef.current) return;
+      if (roomRequirements.some(item => !item.room_type || !/^\d+$/.test(item.quantity) || Number(item.quantity) < 1 || Number(item.quantity) > 20 || (item.required_capacity && (!/^\d+$/.test(item.required_capacity) || Number(item.required_capacity) < 1 || !Number.isSafeInteger(Number(item.required_capacity)))))) {
+        setBookingMessage({ type: 'error', text: 'Choose a room type and a quantity from 1 to 20 for each requirement. Capacity must be a positive whole number when provided.' });
+        return;
+      }
+      submittingRequirementsRef.current = true;
+      setSubmittingRequirements(true);
+      try {
+        const response = await fetch('/api/additional-room-requests', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ request_token: multiRequestToken.current, event_name: bookingForm.eventName.trim(), purpose: bookingForm.purpose.trim(), purpose_type: bookingForm.purposeType, department_id: bookingForm.departmentId, notes: bookingForm.notes.trim(), dates: bookingDates, start_time: bookingStartTime, end_time: bookingEndTime, requirements: roomRequirements }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not submit room requirements.');
+        setBookingModal(null);
+        try {
+          await fetchMyBookings();
+          setBookingMessage({ type: result.warning ? 'error' : 'success', text: result.warning || `Submitted ${result.items.length} room requirement(s) for allocation.` });
+        } catch {
+          setBookingMessage({ type: 'error', text: 'The request was saved, but the list could not be refreshed. Reload the page to see it.' });
+        }
+      } catch (error: any) {
+        setBookingMessage({ type: 'error', text: error?.message || 'Could not submit room requirements.' });
+      } finally {
+        submittingRequirementsRef.current = false;
+        setSubmittingRequirements(false);
+      }
+      return;
+    }
     const requestGroupId = bookingDates.length > 1 || bookingModal.rooms.length > 1
       ? `REQ-GROUP-${Date.now()}`
       : null;
-    if (bookingForm.requestType !== 'Additional Room') {
+    {
       try {
         let pendingCount = 0;
         for (const date of bookingDates) {
@@ -20743,9 +20780,7 @@ function BookingManagement() {
       }
     }
     const errors: string[] = [];
-    const roomsToSubmit = bookingForm.requestType === 'Additional Room'
-      ? [{ id: null, room_type: additionalRoomType || 'Additional Room Requirement', room_number: 'Allocation Pending' }]
-      : bookingModal.rooms;
+    const roomsToSubmit = bookingModal.rooms;
 
     for (let dateIndex = 0; dateIndex < bookingDates.length; dateIndex += 1) {
       const date = bookingDates[dateIndex];
@@ -20780,7 +20815,7 @@ function BookingManagement() {
         });
         if (!res.ok) {
           const err = await res.json();
-          errors.push(`${bookingForm.requestType === 'Additional Room' ? 'Additional room request' : `Room ${getRoomDisplayLabel(room, rooms)}`}: ${err.error || 'Operation failed'}`);
+          errors.push(`Room ${getRoomDisplayLabel(room, rooms)}: ${err.error || 'Operation failed'}`);
         }
       }
     }
@@ -20792,10 +20827,10 @@ function BookingManagement() {
         : {
           type: 'success',
           text: status === 'Approved'
-            ? `${bookingForm.requestType === 'Additional Room' ? 'Additional room request saved and assigned successfully' : 'Room booking saved successfully'}${isTimingOverrideBooking ? ' as a temporary override.' : '.'}`
+            ? `Room booking saved successfully${isTimingOverrideBooking ? ' as a temporary override.' : '.'}`
             : requestGroupId
-              ? `${bookingForm.requestType === 'Additional Room' ? 'Additional room requirement submitted as a grouped request' : 'Booking request submitted as a single grouped request'}${isTimingOverrideBooking ? ' with a temporary override.' : '.'}`
-              : `${bookingForm.requestType === 'Additional Room' ? 'Additional room requirement submitted for dean allocation review' : 'Booking request submitted for approval'}${isTimingOverrideBooking ? ' with a temporary override.' : '.'}`
+              ? `Booking request submitted as a single grouped request${isTimingOverrideBooking ? ' with a temporary override.' : '.'}`
+              : `Booking request submitted for approval${isTimingOverrideBooking ? ' with a temporary override.' : '.'}`
         });
   };
 
@@ -21744,6 +21779,8 @@ function BookingManagement() {
               {filteredBookings.map(booking => {
                 const displayStatus = getDisplayStatus(booking);
                 const assignmentKey = getBookingAssignmentKey(booking);
+                const multiItems = booking.multi_request_id ? myBookings.filter((item: any) => item.multi_request_id === booking.multi_request_id) : [];
+                const multiApproved = multiItems.filter((item: any) => item.status === 'Approved').length;
                 const assignableRooms = booking.request_type === 'Additional Room' && canApproveBookings
                   ? (bookingRoomCandidates[assignmentKey] || [])
                   : [];
@@ -21753,6 +21790,8 @@ function BookingManagement() {
                     <p className="font-bold text-slate-800">{booking.event_name}</p>
                     <p className="text-xs text-slate-500">{booking.faculty_name}</p>
                     <p className="text-xs font-bold text-slate-500">{booking.request_type || 'Department Room'}</p>
+                    {multiItems.length > 0 && <p className="text-xs font-bold text-blue-700">{multiApproved} of {multiItems.length} room requirements approved · {booking.multi_request_id}</p>}
+                    {multiItems.length > 0 && <p className="text-xs text-slate-600">Requested: {booking.room_type} · Minimum capacity: {booking.required_capacity || 'Not set'}</p>}
                     {booking.purpose && <p className="text-xs text-slate-400">{booking.purpose}</p>}
                     {booking.request_type === 'Additional Room' && (
                       <p className="text-xs text-amber-700">Required capacity: {booking.required_capacity || booking.student_count || 'Not set'}{booking.preferred_building ? ` • Preferred building: ${booking.preferred_building}` : ''}</p>
@@ -21951,34 +21990,21 @@ function BookingManagement() {
                 </select>
               </div>
               {bookingForm.requestType === 'Additional Room' && (
-                <>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Room Type Requested (Optional)</label>
-                    <select value={additionalRoomType} onChange={e => setAdditionalRoomType(e.target.value)} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg">
-                      <option value="">Select room type (optional)</option>
-                      {['Classroom', 'Smart Classroom', 'Seminar Hall', 'Auditorium', 'Mini Auditorium'].map(type => <option key={type} value={type}>{type}</option>)}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Capacity (Optional)</label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={bookingForm.requiredCapacity}
-                      onChange={e => setBookingForm(prev => ({ ...prev, requiredCapacity: e.target.value }))}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Preferred Building (Optional)</label>
-                    <input
-                      value={bookingForm.preferredBuilding}
-                      onChange={e => setBookingForm(prev => ({ ...prev, preferredBuilding: e.target.value }))}
-                      placeholder="Optional building preference"
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                </>
+                <div className="md:col-span-2 space-y-3">
+                  <h4 className="text-sm font-bold text-slate-800">Room Requirements</h4>
+                  {roomRequirements.map((requirement, index) => {
+                    const update = (values: Partial<typeof requirement>) => setRoomRequirements(items => items.map((item, i) => i === index ? { ...item, ...values } : item));
+                    return <div key={index} className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50">
+                      <div className="space-y-1"><label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Room Type Requested</label><select value={requirement.room_type} onChange={e => update({ room_type: e.target.value })} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg"><option value="">Select room type</option>{['Classroom', 'Smart Classroom', 'Seminar Hall', 'Auditorium', 'Mini Auditorium'].map(type => <option key={type} value={type}>{type}</option>)}</select></div>
+                      <div className="space-y-1"><label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Number of Rooms</label><input type="number" min="1" max="20" value={requirement.quantity} onChange={e => update({ quantity: e.target.value })} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg" /></div>
+                      <div className="space-y-1"><label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Minimum Capacity per Room (Optional)</label><input type="number" min="1" value={requirement.required_capacity} onChange={e => update({ required_capacity: e.target.value })} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg" /></div>
+                      <div className="space-y-1"><label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Preferred Building (Optional)</label><input value={requirement.preferred_building} onChange={e => update({ preferred_building: e.target.value })} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg" /></div>
+                      <div className="space-y-1"><label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Equipment Required (Optional)</label><input value={requirement.equipment_required} onChange={e => update({ equipment_required: e.target.value })} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg" /></div>
+                      {roomRequirements.length > 1 && <button type="button" onClick={() => setRoomRequirements(items => items.filter((_, i) => i !== index))} className="self-end text-left text-sm font-bold text-rose-700">Remove requirement</button>}
+                    </div>;
+                  })}
+                  <button type="button" onClick={() => setRoomRequirements(items => [...items, { room_type: '', quantity: '1', required_capacity: '', preferred_building: '', equipment_required: '' }])} className="text-sm font-bold text-blue-700">+ Add another requirement</button>
+                </div>
               )}
               {selectedBookingTimingProfile && (
                 <div className={cn(
@@ -22004,10 +22030,10 @@ function BookingManagement() {
                   )}
                 </div>
               )}
-              <div className="space-y-1">
+              {bookingForm.requestType !== 'Additional Room' && <div className="space-y-1">
                 <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Equipment Required (Optional)</label>
                 <input value={bookingForm.equipmentRequired} onChange={e => setBookingForm({ ...bookingForm, equipmentRequired: e.target.value })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500" />
-              </div>
+              </div>}
               {slotDrivenBooking && (
                 <div className="md:col-span-2 space-y-1">
                   <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Academic Slot Window</label>
@@ -22056,7 +22082,7 @@ function BookingManagement() {
             </div>
             <div className="p-6 border-t border-slate-100 flex gap-3">
               <button onClick={() => setBookingModal(null)} className="flex-1 py-3 bg-white border border-slate-200 text-slate-600 font-bold rounded-xl">Cancel</button>
-              <button onClick={handleBook} className="flex-1 py-3 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800">{bookingForm.requestType === 'Additional Room' ? 'Submit Request' : 'Submit Booking'}</button>
+              <button onClick={handleBook} disabled={submittingRequirements} className="flex-1 py-3 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800 disabled:opacity-50">{submittingRequirements ? 'Submitting...' : bookingForm.requestType === 'Additional Room' ? 'Submit Request' : 'Submit Booking'}</button>
             </div>
           </div>
         </div>

@@ -4,6 +4,7 @@ import path, { dirname } from "path";
 import { fileURLToPath } from "url";
 import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import net from "net";
+import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import cookieParser from "cookie-parser";
@@ -991,6 +992,7 @@ const ensureBookingColumns = async () => {
   await ensureColumn("bookings", "recommended_by", "TEXT");
   await ensureColumn("bookings", "decided_by", "TEXT");
   await ensureColumn("bookings", "request_group_id", "TEXT");
+  await ensureColumn("bookings", "multi_request_id", "TEXT");
   await ensureColumn("bookings", "request_type", "TEXT DEFAULT 'Department Room'");
   await ensureColumn("bookings", "required_capacity", "INTEGER");
   await ensureColumn("bookings", "preferred_building", "TEXT");
@@ -7551,6 +7553,76 @@ app.get("/api/designation_catalog_summary", authenticate, async (req, res) => {
   }
 });
 
+// Multi-room requests share a reference, but each booking remains an independent
+// workflow item so that assignment and approval never affect its siblings.
+app.post("/api/additional-room-requests", authenticate, async (req: any, res) => {
+  try {
+    await ensureBookingColumnsReady();
+    const body = req.body || {};
+    const actor = req.user;
+    const departmentId = Number(body.department_id);
+    const eventName = body.event_name?.toString().trim() || "";
+    const dates = Array.isArray(body.dates) ? body.dates : [];
+    const requirements = Array.isArray(body.requirements) ? body.requirements : [];
+    const startTime = body.start_time?.toString().trim() || "";
+    const endTime = body.end_time?.toString().trim() || "";
+    if (!eventName || !Number.isSafeInteger(departmentId) || departmentId < 1 || !dates.length || !requirements.length) return res.status(400).json({ error: "Event, department, dates and at least one room requirement are required." });
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(endTime) || startTime >= endTime) return res.status(400).json({ error: "Select a valid start and end time." });
+    if (dates.length > 90 || new Set(dates).size !== dates.length || dates.some((date: any) => {
+      if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return true;
+      const parsed = new Date(`${date}T00:00:00Z`);
+      return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date || isPastDateTime(date, startTime);
+    })) return res.status(400).json({ error: "Select valid, distinct future dates." });
+    const department = await db.prepare("SELECT id FROM departments WHERE id = ?").get(departmentId);
+    if (!department) return res.status(400).json({ error: "Please select a valid department." });
+    const accessibleDepartments = await getScopedDepartmentIdsForUser(actor);
+    if (accessibleDepartments && !accessibleDepartments.includes(String(departmentId))) return res.status(403).json({ error: "You cannot submit a request for this department." });
+    const allowedTypes = ["Classroom", "Smart Classroom", "Seminar Hall", "Auditorium", "Mini Auditorium"];
+    const normalized = requirements.map((item: any) => ({
+      room_type: normalizeRoomTypeValue(item?.room_type),
+      quantity: Number(item?.quantity),
+      required_capacity: item?.required_capacity === '' || item?.required_capacity == null ? null : Number(item.required_capacity),
+      preferred_building: item?.preferred_building?.toString().trim() || '',
+      equipment_required: item?.equipment_required?.toString().trim() || '',
+    }));
+    if (normalized.some((item: any) => !allowedTypes.includes(item.room_type) || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 20 || hasInvalidOptionalCapacity(item.required_capacity))) return res.status(400).json({ error: "Choose a valid room type, quantity and optional capacity for every requirement." });
+    if (normalized.reduce((sum: number, item: any) => sum + item.quantity, 0) * dates.length > 100) return res.status(400).json({ error: "A request can contain at most 100 room and date items." });
+    const purposeType = normalizeBookingPurposeType(body.purpose_type);
+    const policyByDate = new Map<string, any>();
+    for (const date of dates) {
+      const policy = await getBookingTimingPolicyDetails({ date, start_time: startTime, end_time: endTime, department_id: departmentId, purpose_type: purposeType });
+      if (policy.purposeType === "Academic Regular" && policy.slots.length && !policy.matchesWindow) return res.status(400).json({ error: "Academic Regular bookings must match the active department timing-profile slot window exactly." });
+      policyByDate.set(date, policy);
+    }
+    const requestToken = body.request_token?.toString().trim() || randomUUID();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestToken)) return res.status(400).json({ error: 'Invalid request token.' });
+    const multiRequestId = `MULTI-${actor.id}-${requestToken}`;
+    const existing = await db.prepare('SELECT * FROM bookings WHERE multi_request_id = ? AND requester_user_id = ? ORDER BY id').all(multiRequestId, actor.id) as any[];
+    if (existing.length) return res.json({ multi_request_id: multiRequestId, items: existing });
+    const created = await db.transaction(async tx => {
+      const items: any[] = [];
+      for (const date of dates) for (const requirement of normalized) for (let i = 0; i < requirement.quantity; i++) {
+        const requestId = `${multiRequestId}-${items.length + 1}`;
+        const record = { request_id: requestId, multi_request_id: multiRequestId, faculty_name: actor.name || "Unknown", requester_user_id: actor.id, department_id: departmentId, event_name: eventName, room_type: requirement.room_type, room_id: null, required_capacity: requirement.required_capacity, preferred_building: requirement.preferred_building, equipment_required: requirement.equipment_required, purpose: body.purpose?.toString().trim() || '', notes: body.notes?.toString().trim() || '', date, start_time: startTime, end_time: endTime, status: 'Pending', purpose_type: purposeType, timing_override: policyByDate.get(date).timingOverride, request_type: 'Additional Room' };
+        const columns = Object.keys(record);
+        const result = await tx.prepare(`INSERT INTO bookings (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(...Object.values(record));
+        items.push({ id: result.lastInsertRowid, ...record });
+      }
+      return items;
+    });
+    bustServerCache('bookings');
+    let warning = '';
+    try {
+      for (const item of created) await createBookingActivityLog(item, { name: actor.name, role: actor.role }, { actionType: 'created', title: 'Request submitted', message: `${actor.name || 'A user'} requested ${item.room_type} on ${item.date} from ${startTime} to ${endTime}.`, statusTo: 'Pending' });
+      await createRequesterNotification(created[0], 'Room request submitted', `${eventName}: ${created.length} room requirement(s) submitted for approval.`);
+      await notifyBookingAuthorities(created[0], 'New room request', `${actor.name || 'A user'} requested ${created.length} room requirement(s) for ${eventName}.`);
+    } catch (error) { console.error('Multi-room request saved but notification follow-up failed:', error); warning = 'Request saved, but activity or notifications could not be updated.'; }
+    return res.json({ multi_request_id: multiRequestId, items: created, ...(warning ? { warning } : {}) });
+  } catch (error: any) {
+    return res.status(400).json({ error: error.message || 'Could not submit room requirements.' });
+  }
+});
+
 const createCrudRoutes = (tableName: string, idField: string = "id") => {
   app.get(`/api/${tableName}`, authenticate, async (req, res) => {
     try {
@@ -8821,7 +8893,19 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
       }
 
       if (tableName === "bookings") {
+        if (existingItem.multi_request_id) {
+          if (req.body.multi_request_id !== undefined || req.body.request_group_id !== undefined || req.body.requester_user_id !== undefined) return res.status(400).json({ error: "The request reference and requester cannot be changed." });
+          if (req.body.room_type != null && normalizeRoomTypeValue(req.body.room_type) !== normalizeRoomTypeValue(existingItem.room_type)) return res.status(400).json({ error: "The requested room type cannot be changed during allocation." });
+        }
         const nextBooking = { ...existingItem, ...req.body };
+        if (existingItem.multi_request_id && nextBooking.room_id && ((req.body.room_id != null && !idsEqual(existingItem.room_id, req.body.room_id)) || req.body.status === 'Approved')) {
+          if (!isDecisionRole((req as any).user?.role)) return res.status(403).json({ error: "Only an authorised planner can assign a room." });
+          const chosenRoom = await db.prepare("SELECT room_type, capacity FROM rooms WHERE id = ?").get(nextBooking.room_id) as any;
+          if (!chosenRoom || normalizeRoomTypeValue(chosenRoom.room_type) !== normalizeRoomTypeValue(existingItem.room_type)) return res.status(400).json({ error: "The room must match the requested room type." });
+          if (Number(existingItem.required_capacity || 0) > Number(chosenRoom.capacity || 0)) return res.status(400).json({ error: "The room does not meet the requested capacity." });
+          const conflict = await getApprovedBookingConflict(nextBooking, req.params.id) || await getTimetableBookingConflict(nextBooking) || await getTemporaryAllocationConflict(nextBooking.room_id, nextBooking.date, nextBooking.start_time, nextBooking.end_time, req.params.id);
+          if (conflict) return res.status(400).json({ error: "This room is no longer available for the requested time." });
+        }
         nextBooking.request_type = normalizeBookingRequestType(nextBooking.request_type);
         req.body.request_type = nextBooking.request_type;
         const requiresAssignedRoom = !isAdditionalRoomBooking(nextBooking);
@@ -8934,6 +9018,11 @@ const createCrudRoutes = (tableName: string, idField: string = "id") => {
         const updatedBooking = { ...existingItem, ...req.body, id: existingItem.id };
         const actor = { name: (req as any).user?.name || null, role: (req as any).user?.role || null };
         await db.transaction(async (transactionDb) => {
+          if (updatedBooking.multi_request_id && updatedBooking.room_id && openBookingStatuses.includes(updatedBooking.status)) {
+            if (transactionDb.dialect === 'postgres') await transactionDb.prepare('SELECT id FROM rooms WHERE id = ? FOR UPDATE').get(updatedBooking.room_id);
+            const sibling = await transactionDb.prepare(`SELECT id FROM bookings WHERE multi_request_id = ? AND id != ? AND room_id = ? AND date = ? AND start_time < ? AND end_time > ? AND status IN (${openBookingStatuses.map(() => '?').join(', ')})`).get(updatedBooking.multi_request_id, updatedBooking.id, updatedBooking.room_id, updatedBooking.date, updatedBooking.end_time, updatedBooking.start_time, ...openBookingStatuses);
+            if (sibling) throw new Error('This room is already assigned to another requirement in this request for an overlapping time.');
+          }
           await transactionDb.prepare(`UPDATE ${tableName} SET ${setClause} WHERE ${idField} = ?`).run(...values);
           await syncTemporaryRoomAllocationForBooking(updatedBooking, actor, transactionDb);
         });

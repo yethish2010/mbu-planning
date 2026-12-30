@@ -234,7 +234,9 @@ test('availability and booking APIs share recorded room status rules', { timeout
         (32, 'R32', 'Test Seminar', 1, 'Seminar Hall', 80, 'Available'),
         (33, 'R33', 'Test Auditorium', 1, 'Auditorium', 80, 'Available'),
         (34, 'R34', 'Test Mini Auditorium', 1, 'Mini Auditorium', 80, 'Available'),
-        (35, 'R35', 'Test Booked Hall', 1, 'Seminar Hall', 80, 'Available');
+        (35, 'R35', 'Test Booked Hall', 1, 'Seminar Hall', 80, 'Available'),
+        (36, 'R36', 'Second Classroom', 1, 'Classroom', 80, 'Available'),
+        (37, 'R37', 'Small Classroom', 1, 'Classroom', 40, 'Available');
       INSERT INTO department_allocations (school_id, department_id, room_id) VALUES
         (1, 1, 30), (1, 1, 31), (1, 1, 32), (1, 1, 33), (1, 1, 34), (1, 1, 35);
       INSERT INTO bookings (request_id, faculty_name, department_id, event_name, room_id, room_type, date, start_time, end_time, status)
@@ -267,6 +269,46 @@ test('availability and booking APIs share recorded room status rules', { timeout
     }
     const bookingCheck = await (await fetch(`${base}/api/live-availability?${viewQuery}`, { headers })).json();
     assert.ok(bookingCheck.rooms.some(room => room.id === 30));
+    const multiPayload = { request_token: 'd9621cc0-d211-4bfa-9117-2419e66fb126', event_name: 'Multi-room event', department_id: 1, dates: [date], start_time: '15:00', end_time: '16:00', purpose_type: 'Non-Academic', requirements: [{ room_type: 'Classroom', quantity: 2, required_capacity: 60 }, { room_type: 'Seminar Hall', quantity: 1, required_capacity: 70 }] };
+    const submitMulti = () => fetch(`${base}/api/additional-room-requests`, { method: 'POST', headers: hodHeaders, body: JSON.stringify(multiPayload) });
+    const failDb = new Database(dbPath);
+    failDb.exec("CREATE TRIGGER fail_multi_request BEFORE INSERT ON bookings WHEN NEW.multi_request_id IS NOT NULL AND NEW.room_type = 'Seminar Hall' BEGIN SELECT RAISE(ABORT, 'simulated failure'); END");
+    failDb.close();
+    assert.equal((await submitMulti()).status, 400);
+    const verifyDb = new Database(dbPath);
+    assert.equal(verifyDb.prepare("SELECT COUNT(*) AS count FROM bookings WHERE multi_request_id IS NOT NULL").get().count, 0);
+    verifyDb.exec('DROP TRIGGER fail_multi_request');
+    verifyDb.close();
+    const submitted = await submitMulti();
+    assert.equal(submitted.status, 200, await submitted.clone().text());
+    const multi = await submitted.json();
+    assert.equal(multi.items.length, 3);
+    assert.deepEqual((await (await submitMulti()).json()).items.map(item => item.id), multi.items.map(item => item.id));
+    assert.ok(multi.items.every(item => item.status === 'Pending' && item.request_group_id == null && item.multi_request_id === multi.multi_request_id));
+    const [firstClass, secondClass, hall] = multi.items;
+    const putItem = (item, body) => fetch(`${base}/api/bookings/${item.id}`, { method: 'PUT', headers: deputyHeaders, body: JSON.stringify(body) });
+    assert.equal((await fetch(`${base}/api/bookings/${firstClass.id}`, { method: 'PUT', headers: hodHeaders, body: JSON.stringify({ room_id: 30 }) })).status, 403);
+    assert.equal((await putItem(firstClass, { room_id: 33 })).status, 400);
+    assert.equal((await putItem(firstClass, { room_id: 37 })).status, 400);
+    assert.equal((await putItem(firstClass, { room_id: 30, room_type: 'Classroom' })).status, 200);
+    assert.equal((await putItem(secondClass, { room_id: 30, room_type: 'Classroom' })).status, 400);
+    assert.equal((await putItem(firstClass, { status: 'Approved' })).status, 200);
+    assert.equal((await putItem(secondClass, { room_id: 36, room_type: 'Classroom' })).status, 200);
+    const changedRoomDb = new Database(dbPath);
+    changedRoomDb.prepare('UPDATE rooms SET capacity = 40 WHERE id = 36').run();
+    assert.equal((await putItem(secondClass, { status: 'Approved' })).status, 400);
+    changedRoomDb.prepare('UPDATE rooms SET capacity = 80 WHERE id = 36').run();
+    changedRoomDb.close();
+    assert.equal((await putItem(secondClass, { status: 'Approved' })).status, 200);
+    const multiRows = (await (await fetch(`${base}/api/bookings`, { headers: deputyHeaders })).json()).filter(item => item.multi_request_id === multi.multi_request_id);
+    assert.equal(multiRows.filter(item => item.status === 'Approved').length, 2);
+    assert.equal(multiRows.find(item => item.id === hall.id).status, 'Pending');
+    const concurrentPayload = { ...multiPayload, request_token: 'cc7a1cc0-d211-4bfa-9117-2419e66fb126', start_time: '17:00', end_time: '18:00', requirements: [{ room_type: 'Classroom', quantity: 2, required_capacity: 60 }] };
+    const concurrentResponse = await fetch(`${base}/api/additional-room-requests`, { method: 'POST', headers: hodHeaders, body: JSON.stringify(concurrentPayload) });
+    assert.equal(concurrentResponse.status, 200, await concurrentResponse.clone().text());
+    const concurrentItems = (await concurrentResponse.json()).items;
+    const attempts = await Promise.all(concurrentItems.map(item => putItem(item, { room_id: 30, room_type: 'Classroom' })));
+    assert.deepEqual(attempts.map(result => result.status).sort(), [200, 400]);
   } finally {
     child.kill();
     await new Promise(resolve => child.exitCode != null ? resolve() : child.once('exit', resolve));
