@@ -39,7 +39,7 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
       INSERT INTO buildings (id,building_id,campus_id,name,description) VALUES (1,'B1',1,'Test Library','Test library'),(2,'B2',1,'Chancellor Test Building','Test building'),(3,'B3',1,'General Test Building','Test building');
       INSERT INTO blocks (id,block_id,building_id,name) VALUES (1,'BL1',1,'Main Block'),(2,'BL2',2,'Main Block'),(3,'BL3',3,'Main Block');
       INSERT INTO floors (id,floor_id,block_id,floor_number) VALUES (1,'F1',1,0),(2,'F2',2,0),(3,'F3',3,0);
-      INSERT INTO rooms (id,room_id,room_number,floor_id,room_type,capacity,status) VALUES (1,'R1','LIB-READ',1,'Reading Room',0,'Available'),(2,'R2','LIB-HALL',1,'Seminar Hall',100,'Available'),(3,'R3','CH-ROOM',2,'Seminar Hall',100,'Available'),(4,'R4','GEN-ROOM',3,'Seminar Hall',100,'Available'),(5,'R5','GEN-AUD',3,'Auditorium',200,'Available'),(6,'R6','GEN-MINI',3,'Mini Auditorium',80,'Available'),(7,'R7','GEN-CLASS',3,'Classroom',60,'Available');
+      INSERT INTO rooms (id,room_id,room_number,floor_id,room_type,capacity,status) VALUES (1,'R1','LIB-READ',1,'Reading Room',0,'Available'),(2,'R2','LIB-HALL',1,'Seminar Hall',100,'Available'),(3,'R3','CH-ROOM',2,'Seminar Hall',100,'Available'),(4,'R4','GEN-ROOM',3,'Seminar Hall',100,'Available'),(5,'R5','GEN-AUD',3,'Auditorium',200,'Available'),(6,'R6','GEN-MINI',3,'Mini Auditorium',80,'Available'),(7,'R7','GEN-CLASS',3,'Classroom',60,'Available'),(8,'R8','GEN-MAINT',3,'Seminar Hall',80,'Maintenance'),(9,'R9','GEN-FULL',3,'Seminar Hall',80,'Available');
       INSERT INTO schools (id,school_id,name) VALUES (1,'S1','Test School');
       INSERT INTO departments (id,department_id,name,school_id) VALUES (1,'D1','Test Department',1);
       INSERT INTO users (full_name,employee_id,role,email,password,school,department) SELECT 'Test HOD','HOD1','HOD','hod-test@example.test',password,'Test School','Test Department' FROM users WHERE email='admin@smartcampus.ai';
@@ -50,6 +50,8 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
       INSERT INTO official_responsibility_assignments (official_id,designation_id,assignment_kind,scope_type,status) VALUES (100,100,'Leadership','University','Active');
       INSERT INTO space_assignments (id,official_id,assignee_type,scope_type,building_id,status,exclusive_to_chancellor) VALUES (1,100,'Official','Building',2,'Active',0);
       INSERT INTO bookings (request_id,faculty_name,department_id,event_name,room_id,room_type,date,start_time,end_time,status) VALUES ('BOOK1','Test',1,'Test Booking',4,'Seminar Hall','2035-01-01','09:00','10:00','Approved');
+      INSERT INTO bookings (request_id,faculty_name,department_id,event_name,room_id,room_type,date,start_time,end_time,status) VALUES ('PENDING1','Test',1,'Pending Booking',4,'Seminar Hall','2035-01-01','09:00','10:00','Pending');
+      INSERT INTO bookings (request_id,faculty_name,department_id,event_name,room_id,room_type,date,start_time,end_time,status) VALUES ('FULL1','Test',1,'Full Day',9,'Seminar Hall','2035-01-01','08:00','17:00','Approved');
       INSERT INTO bookings (request_id,faculty_name,department_id,event_name,room_id,room_type,request_type,request_group_id,date,start_time,end_time,status) VALUES
         ('TYPE-A','Test',1,'Assigned type test',4,'Auditorium','Department Room',NULL,'2035-01-02','11:00','12:00','Pending'),
         ('TYPE-B','Test',1,'Requested type test',NULL,'Mini Auditorium','Additional Room',NULL,'2035-01-02','11:00','12:00','Pending'),
@@ -132,18 +134,40 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
     assert.match(await evaluate('document.body.innerText'), /Exclusively assigned to the Chancellor — not bookable/);
     const dateInput = "document.querySelector('input[type=date]')";
     await evaluate(`(() => { const e=${dateInput}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2035-01-01'); e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+    await evaluate("(() => { for (const [label,value] of [['Start Time','09:00'],['End Time','10:00']]) { const input=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()===label).parentElement.querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value); input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); } })()");
     await clickText('Check Live Availability'); await waitFor("document.body.innerText.includes('Room GEN-ROOM') && !document.body.innerText.includes('Filters changed; recheck')");
     const card = "[...document.querySelectorAll('h5')].find(x=>x.innerText.includes('GEN-ROOM')).parentElement.parentElement.parentElement";
     await waitFor(`!!([...document.querySelectorAll('h5')].find(x=>x.innerText.includes('GEN-ROOM'))?.parentElement?.parentElement?.parentElement?.querySelector('button'))`);
     await evaluate(`${card}.querySelector('button').click()`);
     await waitFor(`${card}.innerText.includes('No recorded conflicts') || ${card}.innerText.includes('Booked / occupied slots')`);
     await evaluate(`(() => { const b=[...${card}.querySelectorAll('button')].find(x=>x.textContent.trim()==='Booked / occupied slots'); b.click(); })()`);
-    await waitFor(`${card}.innerText.includes('09:00–10:00') && ${card}.innerText.includes('Approved booking')`);
+    await waitFor(`${card}.innerText.includes('09:00 - 10:00') && ${card}.innerText.includes('Approved booking')`);
+    assert.match(await evaluate(`${card}.innerText`), /Booked \/ occupied slots - 01-01-2035/);
+    assert.match(await evaluate(`${card}.innerText`), /pending request\(s\) overlap the selected time; pending requests do not reserve the room/);
+    assert.equal(await evaluate(`([...${card}.querySelectorAll('button')].some(b=>b.innerText.includes('09:00 - 10:00')))`), false);
     await evaluate(`(() => { const b=[...${card}.querySelectorAll('button')].find(x=>x.textContent.trim()==='Available slots'); b.click(); })()`);
-    await waitFor(`${card}.innerText.includes('08:00–09:00')`);
-    await evaluate(`(() => { const b=[...${card}.querySelectorAll('button')].find(x=>x.textContent.trim()==='08:00–09:00'); if (!b || b.disabled) throw Error('Available interval not selectable'); b.click(); })()`);
+    await waitFor(`${card}.innerText.includes('08:00 - 09:00')`);
+    assert.match(await evaluate(`${card}.innerText`), /Available slots - 01-01-2035/);
+    assert.match(await evaluate(`${card}.innerText`), /physical occupancy is not verified/);
+    await evaluate(`(() => { const b=[...${card}.querySelectorAll('button')].find(x=>x.textContent.trim()==='08:00 - 09:00'); if (!b || b.disabled) throw Error('Available interval not selectable'); b.click(); })()`);
     await waitFor("document.body.innerText.includes('Book Room GEN-ROOM')");
     await clickText('Cancel');
+    await clickText('Check Live Availability'); await waitFor("document.body.innerText.includes('Room GEN-AUD') && !document.body.innerText.includes('Filters changed; recheck')");
+    const freeCard = "[...document.querySelectorAll('h5')].find(x=>x.innerText.includes('GEN-AUD')).parentElement.parentElement.parentElement";
+    await evaluate(`([...${freeCard}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Booked / occupied slots')).click()`);
+    await waitFor(`${freeCard}.innerText.includes('No booked or occupied slots in the displayed range.')`);
+    const fullCard = "[...document.querySelectorAll('h5')].find(x=>x.innerText.includes('GEN-FULL')).parentElement.parentElement.parentElement";
+    await evaluate(`([...${fullCard}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Available slots')).click()`);
+    await waitFor(`${fullCard}.innerText.includes('No available slots in the displayed range.')`);
+    assert.equal(await evaluate(`([...${fullCard}.querySelectorAll('button')].some(b=>b.textContent.trim()==='Book'))`), false);
+    const restrictedCard = "[...document.querySelectorAll('h5')].find(x=>x.innerText.includes('CH-ROOM')).parentElement.parentElement.parentElement";
+    await evaluate(`([...${restrictedCard}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Available slots')).click()`);
+    await waitFor(`${restrictedCard}.innerText.includes('Exclusively assigned to the Chancellor; not bookable.')`);
+    assert.equal(await evaluate(`([...${restrictedCard}.querySelectorAll('button')].some(b=>b.textContent.trim()==='Book'))`), false);
+    const maintenanceCard = "[...document.querySelectorAll('h5')].find(x=>x.innerText.includes('GEN-MAINT')).parentElement.parentElement.parentElement";
+    await evaluate(`([...${maintenanceCard}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Available slots')).click()`);
+    await waitFor(`${maintenanceCard}.innerText.includes('Maintenance prevents availability until cleared.')`);
+    assert.equal(await evaluate(`([...${maintenanceCard}.querySelectorAll('button')].some(b=>b.textContent.trim()==='Book'))`), false);
     await navigate('/vacant-rooms'); await waitFor("document.body.innerText.includes('Room GEN-ROOM') && document.body.innerText.includes('Last checked:')");
     assert.equal(await evaluate("document.body.innerText.includes('Best-Fit Vacant Rooms')"), true);
     assert.equal(await evaluate("document.body.innerText.includes('Room LIB-HALL')"), false);
@@ -171,6 +195,16 @@ test('browser: configure buildings and inspect live and vacant rooms', { timeout
       for (const button of ['Available slots', 'Booked / occupied slots', 'View Details', 'Book']) assert.ok(details.buttons.includes(button), `${room} missing ${button}`);
     }
     assert.equal(await evaluate("document.body.innerText.includes('Room GEN-CLASS')"), false);
+    await waitFor(`${fullCard}.innerText.includes('Event Booked')`);
+    await evaluate(`([...${fullCard}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Booked / occupied slots')).click()`);
+    await waitFor(`${fullCard}.innerText.includes('08:00 - 17:00') && ${fullCard}.innerText.includes('Approved booking')`);
+    await evaluate(`([...${fullCard}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Available slots')).click()`);
+    await waitFor(`${fullCard}.innerText.includes('No available slots in the displayed range.')`);
+    assert.equal(await evaluate(`([...${fullCard}.querySelectorAll('button')].some(b=>b.textContent.trim()==='Book'))`), false);
+    await evaluate("(() => { const inputs=[...document.querySelectorAll('input[type=time]')]; for (const [index,value] of [[0,'10:00'],[1,'12:00']]) { const input=inputs[index]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value); input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); } })()");
+    await clickText('Check Live Availability'); await waitFor("document.body.innerText.includes('Recorded intervals (10:00 - 12:00)') && !document.body.innerText.includes('Filters changed; recheck')");
+    await evaluate(`([...${fullCard}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Booked / occupied slots')).click()`);
+    await waitFor(`${fullCard}.innerText.includes('10:00 - 12:00') && ${fullCard}.innerText.includes('Approved booking')`);
     await waitFor(`([...${card}.querySelectorAll('button')].some(x=>x.textContent.trim()==='Book'))`);
     await evaluate(`([...${card}.querySelectorAll('button')].find(x=>x.textContent.trim()==='Book')).click()`);
     await waitFor("document.body.innerText.includes('Book Room GEN-ROOM')");

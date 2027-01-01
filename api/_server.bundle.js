@@ -17,6 +17,19 @@ import * as mammoth from "mammoth";
 import fs from "fs";
 import path from "path";
 import { Pool } from "pg";
+var acquirePostgresClient = async (connect, timeoutMs = 15e3) => {
+  const deadline = Date.now() + timeoutMs;
+  let attempt = 0;
+  while (true) {
+    try {
+      return await connect();
+    } catch (error) {
+      if (!/EMAXCONNSESSION|max clients reached in session mode/i.test(error?.message || "") || Date.now() >= deadline) throw error;
+      const delay = Math.min(250 * 2 ** Math.min(attempt++, 3) + Math.random() * 250, deadline - Date.now());
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+};
 var inferDialect = ({ databaseUrl: databaseUrl2, provider }) => {
   const normalizedProvider = provider?.trim().toLowerCase();
   if (normalizedProvider === "postgres" || normalizedProvider === "postgresql") return "postgres";
@@ -118,7 +131,7 @@ var createPostgresAdapter = (clientProvider) => {
         [tableName, columnName]
       );
       if (columnCheck.rowCount) return;
-      await clientProvider().query(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+      await clientProvider().query(`ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ${columnName} ${definition}`);
     },
     transaction: async (callback) => {
       const pool = clientProvider();
@@ -161,11 +174,25 @@ var createDatabaseClient = async (options) => {
   const pool = new Pool({
     connectionString: cleanUrl,
     ssl: process.env.PGSSL === "disable" ? false : { rejectUnauthorized: false },
-    max: Number(process.env.PG_POOL_MAX || (process.env.VERCEL === "1" ? 1 : 5)),
-    idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 1e4),
+    max: Number(process.env.PG_POOL_MAX || 1),
+    idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 1e3),
     connectionTimeoutMillis: Number(process.env.PG_CONNECTION_TIMEOUT_MS || 15e3)
   });
-  return createPostgresAdapter(() => pool);
+  pool.on("error", (error) => console.error("[Smart Campus] Idle PostgreSQL connection failed:", error.message));
+  const connect = () => acquirePostgresClient(() => pool.connect());
+  const pooledClient = {
+    connect,
+    query: async (text, params) => {
+      const client = await connect();
+      try {
+        return await client.query(text, params);
+      } finally {
+        client.release();
+      }
+    },
+    end: () => pool.end()
+  };
+  return createPostgresAdapter(() => pooledClient);
 };
 
 // api/_availability.ts
@@ -5987,7 +6014,15 @@ var getSharedAvailabilitySnapshot = async ({
       _sourceRoom: room
     };
   });
-  const visibleRoomRows = restrictedLiveView ? roomRows.filter((room) => room.availableForBooking) : roomRows;
+  const visibleRoomRows = restrictedLiveView ? roomRows.filter((room) => room.directlyBookable).map((room) => {
+    if (room.status === "Occupied" || room.status === "Event Booked") {
+      return { ...room, currentUsage: room.status, statusReason: "A recorded conflict overlaps the selected time." };
+    }
+    if (room.status === "Maintenance") {
+      return { ...room, currentUsage: "Maintenance", statusReason: "Maintenance prevents availability until cleared." };
+    }
+    return room;
+  }) : roomRows;
   const recommendedRooms = visibleRoomRows.filter((room) => room.availableForBooking).sort((left, right) => right.recommendationScore - left.recommendationScore).slice(0, 3).map((room, index) => ({
     ...room,
     status: "Best Suitable",
@@ -6718,6 +6753,18 @@ app.get("/api/designation_catalog_summary", authenticate, async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ error: err.message || "Unable to load designation catalog totals." });
+  }
+});
+app.get("/api/room-locations", authenticate, async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  try {
+    const campuses = await db.prepare("SELECT * FROM campuses").all();
+    const buildings = await db.prepare("SELECT * FROM buildings").all();
+    const blocks = await db.prepare("SELECT * FROM blocks").all();
+    const floors = await db.prepare("SELECT * FROM floors").all();
+    return res.json({ campuses, buildings, blocks, floors });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || "Unable to load room locations." });
   }
 });
 app.post("/api/additional-room-requests", authenticate, async (req, res) => {

@@ -41,6 +41,22 @@ type PostgresRootClient = PostgresQueryable & {
   end?: () => Promise<void>;
 };
 
+// Session poolers can temporarily reject new connections when other instances
+// occupy their shared limit. Retry acquisition only; never replay a query.
+export const acquirePostgresClient = async <T>(connect: () => Promise<T>, timeoutMs = 15000): Promise<T> => {
+  const deadline = Date.now() + timeoutMs;
+  let attempt = 0;
+  while (true) {
+    try {
+      return await connect();
+    } catch (error: any) {
+      if (!/EMAXCONNSESSION|max clients reached in session mode/i.test(error?.message || "") || Date.now() >= deadline) throw error;
+      const delay = Math.min(250 * 2 ** Math.min(attempt++, 3) + Math.random() * 250, deadline - Date.now());
+      if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+};
+
 const inferDialect = ({ databaseUrl, provider }: CreateDatabaseOptions): DatabaseDialect => {
   const normalizedProvider = provider?.trim().toLowerCase();
   if (normalizedProvider === "postgres" || normalizedProvider === "postgresql") return "postgres";
@@ -162,7 +178,7 @@ const createPostgresAdapter = (clientProvider: () => PostgresQueryable): Databas
       );
 
       if (columnCheck.rowCount) return;
-      await clientProvider().query(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+      await clientProvider().query(`ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ${columnName} ${definition}`);
     },
     transaction: async <T>(callback: (db: DatabaseClient) => Promise<T>) => {
       const pool = clientProvider() as PostgresRootClient;
@@ -214,10 +230,24 @@ export const createDatabaseClient = async (options: CreateDatabaseOptions): Prom
   const pool = new Pool({
     connectionString: cleanUrl,
     ssl: process.env.PGSSL === "disable" ? false : { rejectUnauthorized: false },
-    max: Number(process.env.PG_POOL_MAX || (process.env.VERCEL === "1" ? 1 : 5)),
-    idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 10000),
+    max: Number(process.env.PG_POOL_MAX || 1),
+    idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 1000),
     connectionTimeoutMillis: Number(process.env.PG_CONNECTION_TIMEOUT_MS || 15000),
   });
 
-  return createPostgresAdapter(() => pool);
+  pool.on("error", error => console.error("[Smart Campus] Idle PostgreSQL connection failed:", error.message));
+  const connect = () => acquirePostgresClient(() => pool.connect());
+  const pooledClient: PostgresRootClient = {
+    connect,
+    query: async (text, params) => {
+      const client = await connect();
+      try {
+        return await client.query(text, params);
+      } finally {
+        client.release();
+      }
+    },
+    end: () => pool.end(),
+  };
+  return createPostgresAdapter(() => pooledClient);
 };

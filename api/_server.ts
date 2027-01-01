@@ -6733,7 +6733,18 @@ const getSharedAvailabilitySnapshot = async ({
     };
   });
 
-  const visibleRoomRows = restrictedLiveView ? roomRows.filter((room: any) => room.availableForBooking) : roomRows;
+  const visibleRoomRows = restrictedLiveView
+    ? roomRows.filter((room: any) => room.directlyBookable).map((room: any) => {
+        // Shared-hall users need conflict status, not another user's booking or timetable details.
+        if (room.status === "Occupied" || room.status === "Event Booked") {
+          return { ...room, currentUsage: room.status, statusReason: "A recorded conflict overlaps the selected time." };
+        }
+        if (room.status === "Maintenance") {
+          return { ...room, currentUsage: "Maintenance", statusReason: "Maintenance prevents availability until cleared." };
+        }
+        return room;
+      })
+    : roomRows;
   const recommendedRooms = visibleRoomRows
     .filter((room: any) => room.availableForBooking)
     .sort((left: any, right: any) => right.recommendationScore - left.recommendationScore)
@@ -7550,6 +7561,21 @@ app.get("/api/designation_catalog_summary", authenticate, async (req, res) => {
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Unable to load designation catalog totals." });
+  }
+});
+
+// One request keeps the room hierarchy together and avoids four simultaneous
+// serverless cold starts competing for database sessions.
+app.get("/api/room-locations", authenticate, async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  try {
+    const campuses = await db.prepare("SELECT * FROM campuses").all();
+    const buildings = await db.prepare("SELECT * FROM buildings").all();
+    const blocks = await db.prepare("SELECT * FROM blocks").all();
+    const floors = await db.prepare("SELECT * FROM floors").all();
+    return res.json({ campuses, buildings, blocks, floors });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Unable to load room locations." });
   }
 });
 

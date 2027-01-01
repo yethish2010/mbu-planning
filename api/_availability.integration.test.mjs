@@ -80,6 +80,17 @@ test('availability and booking APIs share recorded room status rules', { timeout
     assert.equal(login.status, 200);
     const { token } = await login.json();
     const headers = { Authorization: `Bearer ${token}` };
+    const locationsResponse = await fetch(`${base}/api/room-locations`, { headers });
+    assert.equal(locationsResponse.status, 200);
+    const locations = await locationsResponse.json();
+    assert.equal(locations.campuses.find(item => item.id === 1).name, 'Test Campus');
+    assert.equal(locations.buildings.find(item => item.id === 1).campus_id, 1);
+    assert.equal(locations.blocks.find(item => item.id === 1).building_id, 1);
+    assert.equal(locations.floors.find(item => item.id === 1).block_id, 1);
+    for (const query of ['campus_id=1', 'building_id=1', 'block_id=1', 'floor_id=1']) {
+      const filtered = await (await fetch(`${base}/api/rooms?paginate=1&${query}`, { headers })).json();
+      assert.deepEqual(filtered.items.map(item => item.id).sort((a, b) => a - b), query === 'campus_id=1' ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3, 4, 5, 6]);
+    }
     const listedRooms = await (await fetch(`${base}/api/rooms`, { headers })).json();
     const editedRoom = { ...listedRooms.find(room => room.id === 1), room_name: 'Updated seminar room', room_aliases: 'S-UPDATED', room_layout: 'Normal', usage_category: 'Academic', is_bookable: 1 };
     const roomUpdate = await fetch(`${base}/api/rooms/1`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(editedRoom) });
@@ -263,10 +274,15 @@ test('availability and booking APIs share recorded room status rules', { timeout
     for (const roleHeaders of [hodHeaders, await signIn('dean@example.test')]) {
       const scoped = await getView(roleHeaders);
       for (const id of [32, 33, 34, 40, 41, 42]) assert.ok(scoped.rooms.some(room => room.id === id));
-      for (const id of [30, 31, 35]) assert.ok(!scoped.rooms.some(room => room.id === id));
-      assert.ok(scoped.rooms.every(room => room.availableForBooking && ['Seminar Hall', 'Auditorium', 'Mini Auditorium'].includes(room.roomType)));
+      for (const id of [30, 31]) assert.ok(!scoped.rooms.some(room => room.id === id));
+      assert.ok(scoped.rooms.some(room => room.id === 35 && !room.availableForBooking));
+      assert.ok(scoped.rooms.every(room => room.directlyBookable && ['Seminar Hall', 'Auditorium', 'Mini Auditorium'].includes(room.roomType)));
       assert.equal(scoped.summary.totalRooms, scoped.rooms.length);
-      assert.equal(scoped.summary.available + scoped.summary.bestSuitable, scoped.rooms.length);
+      assert.equal(scoped.summary.available + scoped.summary.bestSuitable, scoped.rooms.filter(room => room.availableForBooking).length);
+      const dynamic = (await getView(roleHeaders, '&slotRangeStart=14:00&slotRangeEnd=17:00')).rooms.find(room => room.id === 35);
+      assert.deepEqual(dynamic.recordedFreeSlots, [{ startTime: '14:00', endTime: '15:00' }, { startTime: '16:00', endTime: '17:00' }]);
+      assert.deepEqual(dynamic.recordedBusySlots, [{ startTime: '15:00', endTime: '16:00', type: 'Approved booking' }]);
+      assert.doesNotMatch(JSON.stringify(dynamic), /Occupied hall|Test Booking/);
       assert.ok(scoped.recommendedRooms.every(room => scoped.rooms.some(item => item.id === room.id)));
       assert.equal((await getView(roleHeaders, '&roomType=Classroom')).rooms.length, 0);
     }

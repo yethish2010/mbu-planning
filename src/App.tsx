@@ -11985,16 +11985,32 @@ function RoomManagement() {
     const version = ++locationLoadVersion.current;
     setLocationLoading(true);
     setLocationErrors([]);
-    const setters: Record<string, (items: any[]) => void> = {
-      '/api/campuses': setCampuses, '/api/floors': setFloors,
-      '/api/blocks': setBlocks, '/api/buildings': setBuildings,
-    };
-    const results = await loadIndependentLookups(Object.keys(setters), fetchSharedLookupJson, (path, items) => {
-      if (locationLoadVersion.current === version) setters[path](items);
-    });
-    if (locationLoadVersion.current !== version) return;
-    setLocationErrors(results.filter(result => result.error).map(result => result.path.replace('/api/', '')));
-    setLocationLoading(false);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 25000);
+      try {
+        const data = await apiJson('/api/room-locations', { signal: controller.signal });
+        if (!['campuses', 'buildings', 'blocks', 'floors'].every(key => Array.isArray(data?.[key]))) {
+          throw new Error('Invalid room location response');
+        }
+        if (locationLoadVersion.current !== version) return;
+        setCampuses(data.campuses);
+        setBuildings(data.buildings);
+        setBlocks(data.blocks);
+        setFloors(data.floors);
+        setLocationLoading(false);
+        return;
+      } catch (error: any) {
+        if (locationLoadVersion.current !== version) return;
+        if (attempt === 1 || (error?.status >= 400 && error.status < 500 && error.status !== 429)) {
+          setLocationErrors(['room locations']);
+          setLocationLoading(false);
+          return;
+        }
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
   };
 
   useEffect(() => {
@@ -22681,7 +22697,6 @@ function LiveRoomAvailability() {
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [expandedRoomId, setExpandedRoomId] = useState<string | number | null>(null);
   const [dailySlotViews, setDailySlotViews] = useState<Record<string, 'available' | 'busy' | undefined>>({});
-  const [selectedBusySlot, setSelectedBusySlot] = useState('');
   const [bookingRoom, setBookingRoom] = useState<any | null>(null);
   const [submittingLiveBooking, setSubmittingLiveBooking] = useState(false);
   const [selectedLiveBookingSlotWindowKey, setSelectedLiveBookingSlotWindowKey] = useState('');
@@ -23035,26 +23050,27 @@ function LiveRoomAvailability() {
     const view = dailySlotViews[String(room.id)];
     const toggleView = (next: 'available' | 'busy') => {
       setDailySlotViews(prev => ({ ...prev, [String(room.id)]: prev[String(room.id)] === next ? undefined : next }));
-      setSelectedBusySlot('');
     };
     return <div className="mt-3 text-xs text-slate-600">
-      <p className="font-bold text-slate-700">Recorded free intervals ({filters.slotRangeStart}–{filters.slotRangeEnd})</p>
+      <p className="font-bold text-slate-700">Recorded intervals ({filters.slotRangeStart} - {filters.slotRangeEnd})</p>
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" aria-expanded={view === 'available'} onClick={() => toggleView('available')} className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 font-semibold text-emerald-800 hover:bg-emerald-100">Available slots</button>
         <button type="button" aria-expanded={view === 'busy'} onClick={() => toggleView('busy')} className="rounded-md border border-rose-300 bg-rose-50 px-2 py-1 font-semibold text-rose-800 hover:bg-rose-100">Booked / occupied slots</button>
       </div>
-      {view === 'available' && (room.slotsUnavailableReason ? <p className="mt-2">{room.slotsUnavailableReason}</p> : slots.length === 0 ? <p className="mt-2">No recorded free intervals in this range.</p> : <div className="mt-2 flex flex-wrap gap-1">{slots.map((slot: any) => {
-        const canSelect = canBookRooms && room.directlyBookable && room.status !== 'Capacity Mismatch' && !filtersNeedCheck && !!lastAvailabilityCheck && !loadingResults && !isPastCampusSelection(filters.date, slot.startTime);
-        return <button key={`${slot.startTime}-${slot.endTime}`} type="button" disabled={!canSelect} title={canSelect ? 'Request this interval' : 'Monitoring only, past interval, or recheck required'} className="rounded-md border border-emerald-200 bg-white px-2 py-1 text-emerald-800 enabled:hover:border-emerald-400 disabled:cursor-default" onClick={() => {
-          openBookingModal(room);
-          setFilters(prev => ({ ...prev, startTime: slot.startTime, endTime: slot.endTime }));
-        }}>{slot.startTime}–{slot.endTime}</button>;
-      })}</div>)}
-      {view === 'busy' && (room.busySlotsUnavailableReason ? <p className="mt-2">{room.busySlotsUnavailableReason}</p> : busySlots.length === 0 ? <p className="mt-2">No recorded conflicts in this range.</p> : <div className="mt-2 space-y-1">{busySlots.map((slot: any, index: number) => {
-        const key = `${room.id}|${slot.startTime}|${slot.endTime}|${slot.type}|${index}`;
-        return <div key={key}><button type="button" aria-expanded={selectedBusySlot === key} className="rounded-md border border-rose-200 bg-white px-2 py-1 text-left text-rose-800 hover:bg-rose-50" onClick={() => setSelectedBusySlot(prev => prev === key ? '' : key)}>{slot.startTime}–{slot.endTime} · {slot.type}</button>{selectedBusySlot === key && <p className="mt-1 text-slate-600">{slot.type === 'Maintenance' ? 'Active maintenance blocks the whole display range until cleared; exact maintenance times are not recorded here.' : `${slot.type}. This interval is not available for booking; physical occupancy is not verified.`}</p>}</div>;
-      })}</div>)}
-      {view === 'available' && !room.directlyBookable && <p className="mt-1">Monitoring only; this room is not directly bookable.</p>}
+      {view && <div className="mt-2 space-y-2">
+        <p className="font-bold text-slate-700">{view === 'available' ? 'Available slots' : 'Booked / occupied slots'} - {getBookingDisplayDateValue(filters.date)}</p>
+        {view === 'available' && (room.slotsUnavailableReason ? <p>{room.slotsUnavailableReason}</p> : slots.length === 0 ? <p>No available slots in the displayed range.</p> : <ul className="space-y-1">{slots.map((slot: any) => {
+          const canSelect = canBookRooms && room.directlyBookable && room.status !== 'Capacity Mismatch' && !filtersNeedCheck && !!lastAvailabilityCheck && !loadingResults && !isPastCampusSelection(filters.date, slot.startTime);
+          return <li key={`${slot.startTime}-${slot.endTime}`}><button type="button" disabled={!canSelect} title={canSelect ? 'Request this interval' : 'Monitoring only, past interval, or recheck required'} className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-left font-semibold text-emerald-800 enabled:hover:border-emerald-400 disabled:cursor-default" onClick={() => {
+            openBookingModal(room);
+            setFilters(prev => ({ ...prev, startTime: slot.startTime, endTime: slot.endTime }));
+          }}>{slot.startTime} - {slot.endTime}</button></li>;
+        })}</ul>)}
+        {view === 'busy' && (room.busySlotsUnavailableReason ? <p>{room.busySlotsUnavailableReason}</p> : busySlots.length === 0 ? <p>No booked or occupied slots in the displayed range.</p> : <ul className="space-y-1">{busySlots.map((slot: any, index: number) => <li key={`${slot.startTime}-${slot.endTime}-${slot.type}-${index}`} className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1 font-semibold text-rose-800">{slot.startTime} - {slot.endTime} - {slot.type}{slot.type === 'Maintenance' && <span className="block font-normal">Exact maintenance times are not recorded; the displayed range is blocked until cleared.</span>}</li>)}</ul>)}
+        {room.pendingRequestCount > 0 && <p className="text-amber-700">{room.pendingRequestCount} pending request(s) overlap the selected time; pending requests do not reserve the room.</p>}
+        {view === 'available' && !room.directlyBookable && <p>Monitoring only; this room is not directly bookable.</p>}
+        <p className="text-slate-500">Recorded information only; physical occupancy is not verified.</p>
+      </div>}
     </div>;
   };
 
@@ -23552,7 +23568,7 @@ function LiveRoomAvailability() {
         <div className="flex items-center justify-between mb-5">
           <div>
             <h3 className="text-xl font-bold text-slate-800">{isVacantRoomsView ? 'Vacant Rooms by Building, Block and Floor' : 'Live Availability Map'}</h3>
-            <p className="text-sm text-slate-500 mt-1">{isVacantRoomsView ? 'Bookable rooms without a recorded conflict are shown. Support-only spaces are excluded.' : restrictedLiveView ? 'Available seminar halls, auditoriums and mini auditoriums are shown for the selected time.' : 'Room statuses use recorded information. Support-only spaces are normally excluded, except in inventory-only buildings.'}</p>
+            <p className="text-sm text-slate-500 mt-1">{isVacantRoomsView ? 'Bookable rooms without a recorded conflict are shown. Support-only spaces are excluded.' : restrictedLiveView ? 'Seminar halls, auditoriums and mini auditoriums are shown with their status for the selected time.' : 'Room statuses use recorded information. Support-only spaces are normally excluded, except in inventory-only buildings.'}</p>
           </div>
           <div className="text-xs font-bold uppercase tracking-[0.2em] text-slate-400">{roomDrilldownMatchedRooms.length} rooms</div>
         </div>
